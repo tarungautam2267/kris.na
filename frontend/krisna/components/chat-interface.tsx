@@ -5,12 +5,13 @@ import { motion, AnimatePresence } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Menu, Mic, Keyboard, X, User, History, MessageSquare, Settings } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 
 interface ChatInterfaceProps {
-  onClose: () => void
+  //onClose: () => void
 }
 
-export function ChatInterface({ onClose }: ChatInterfaceProps) {
+export function ChatInterface() {
   const [sessionStarted, setSessionStarted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [vanishMode, setVanishMode] = useState(false)
@@ -23,6 +24,7 @@ export function ChatInterface({ onClose }: ChatInterfaceProps) {
   const sidebarRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const router = useRouter()
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -44,12 +46,12 @@ export function ChatInterface({ onClose }: ChatInterfaceProps) {
     setSessionStarted(true)
   }
 
-  const handleClose = () => {
-    setSessionStarted(false)
-    setIsListening(false)
-    setInputMode('voice')
-    setMessage("I understand your problem let me curate some steps to deal with it")
-  }
+  //const handleClose = () => {
+  //  setSessionStarted(false)
+  //  setIsListening(false)
+  //  setInputMode('voice')
+  //  setMessage("I understand your problem let me curate some steps to deal with it")
+  //}
 
   const toggleMenu = () => {
     setMenuOpen(!menuOpen)
@@ -84,6 +86,10 @@ export function ChatInterface({ onClose }: ChatInterfaceProps) {
        setInputText('')
      }
    }, [inputMode])
+
+  const handleClose = () => {
+    router.push('/')
+  }
 
   return (
     <div className="relative h-screen w-full bg-white overflow-hidden">

@@ -82,10 +82,33 @@ export function ChatInterface() {
   }, [sessionStarted, message])
 
   useEffect(() => {
-     if (inputMode === 'voice') {
-       setInputText('')
-     }
-   }, [inputMode])
+    if (inputMode === "voice") {
+      setInputText("");
+    }
+  }, [inputMode]);
+
+  useEffect(() => {
+    console.log(inputText);
+  }, [inputText]);
+
+  const fetchData = async () => {
+    try {
+      const response = await fetch("http://127.0.0.1:8000/fetch-data", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          data: inputText,
+        }),
+      });
+
+      const result = await response.json();
+      setMessage(result["message"]["content"]);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const handleClose = () => {
     router.push('/')
@@ -301,10 +324,11 @@ export function ChatInterface() {
                         className="absolute right-2 top-1/2 transform -translate-y-1/2 w-8 h-8 rounded-full bg-yellow-400 flex items-center justify-center"
                         whileHover={{ scale: 1.1 }}
                         whileTap={{ scale: 0.9 }}
-                        onClick={() => {
-                          setIsListening(true)
-                          setInputMode('voice')
-                        }}
+                        onClick={
+                          fetchData
+                          // setIsListening(true);
+                          // setInputMode("voice");
+                        }
                       >
                         <Mic className="h-4 w-4 text-white" />
                       </motion.button>

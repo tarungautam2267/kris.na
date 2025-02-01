@@ -125,9 +125,10 @@ export function ChatInterface() {
           const audioBuffer = await audioContextRef.current.decodeAudioData(arrayBuffer);
           const mp3Blob = await convertAndEncode(audioBuffer);
 
-          const audioURL = URL.createObjectURL(mp3Blob);
-          const audioElement = new Audio(audioURL);
-          //audioElement.play();
+          // Remove audio playback
+          // const audioURL = URL.createObjectURL(mp3Blob);
+          // const audioElement = new Audio(audioURL);
+          // audioElement.play();
 
           fetchData(mp3Blob, null);
         } catch (error) {
@@ -482,7 +483,34 @@ export function ChatInterface() {
     }
   };
 
-  const handleClose = () => {
+  const cleanupVAD = async () => {
+    if (vadInstance.current) {
+      try {
+        // First check if the session is valid
+        if (vadInstance.current.inputNames && vadInstance.current.inputNames.length > 0) {
+          // Run a final inference with empty data to close the session
+          const emptyData = new Float32Array(128).fill(0);
+          const emptyTensor = new ort.Tensor('float32', emptyData, [1, 128]);
+          const emptyState = new Float32Array(2 * 1 * 128).fill(0);
+          const stateTensor = new ort.Tensor('float32', emptyState, [2, 1, 128]);
+          
+          await vadInstance.current.run({
+            input: emptyTensor,
+            state: stateTensor,
+            sr: new ort.Tensor('int64', [16000])
+          });
+          
+          // Now release the session
+          await vadInstance.current.release();
+        }
+      } catch (error) {
+        console.log("VAD cleanup: Session might be already released");
+      }
+    }
+    vadInstance.current = null;
+  };
+
+  const handleClose = async () => {
     // Stop any ongoing recording and clean up media recorder
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -497,34 +525,24 @@ export function ChatInterface() {
     // Close audio context
     try {
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-        audioContextRef.current.close();
+        await audioContextRef.current.close();
       }
     } catch (error) {
       console.log("Audio context already closed");
     }
     audioContextRef.current = null;
 
-    // Release VAD instance if it exists and is valid
-    if (vadInstance.current) {
-      try {
-        // Check if the session is still valid before releasing
-        if (vadInstance.current.inputNames && vadInstance.current.inputNames.length > 0) {
-          vadInstance.current.release();
-        }
-      } catch (error) {
-        console.log("VAD instance already released or invalid");
-      }
-    }
-    vadInstance.current = null;
+    // Clean up VAD
+    await cleanupVAD();
 
     // Stop any playing audio
     if (audioRef.current) {
       try {
         audioRef.current.pause();
-        audioRef.current.src = '';
-        audioRef.current.load(); // Force reload to clear any pending operations
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       } catch (error) {
-        console.log("Audio element already cleaned up");
+        console.log("Audio cleanup error - ignoring");
       }
     }
 

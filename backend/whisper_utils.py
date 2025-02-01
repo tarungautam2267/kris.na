@@ -54,7 +54,7 @@ def transcribe_audio(file_content: bytes, input_format: str) -> str:
             temp_audio_file_path = wav_audio_path
 
         # Transcribe the WAV file
-        result = whisper_pipeline(temp_audio_file_path)
+        result = whisper_pipeline(temp_audio_file_path, return_timestamps=True)
         return result["text"]
 
     finally:

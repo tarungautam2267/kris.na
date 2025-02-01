@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import * as ort from 'onnxruntime-web'; 
 import { motion, AnimatePresence } from "framer-motion";
+import type { HTMLMotionProps } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import * as lamejs from 'lamejs';
 import { Mp3Encoder } from 'lamejs';
@@ -9,6 +11,14 @@ import { Input } from "@/components/ui/input";
 import { Menu, Mic, Keyboard, X, User, History, MessageSquare, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { log } from "console";
+
+// Create custom motion components with proper typing
+const MotionDiv = motion.div;
+const MotionButton = motion.button;
+
+// Define types for motion components
+type MotionDivProps = HTMLMotionProps<"div">;
+type MotionButtonProps = HTMLMotionProps<"button">;
 
 export function ChatInterface() {
   const [sessionStarted, setSessionStarted] = useState(false);
@@ -20,55 +30,105 @@ export function ChatInterface() {
   const [displayedMessage, setDisplayedMessage] = useState("");
   const [showMessageBubble, setShowMessageBubble] = useState(false);
   const [inputMode, setInputMode] = useState<"voice" | "text">("voice");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const sidebarRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const messageRef = useRef<HTMLDivElement>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
 
+  // Start recording with noise suppression and optimized VAD
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const vadInstance = useRef<ort.InferenceSession | null>(null);
+  const silenceCounter = useRef(0);
+  const recordingStartTime = useRef<number>(0);
+
   const startRecording = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      silenceCounter.current = 0;  // Reset silence counter
+      recordingStartTime.current = Date.now();
+
+      // Clean up existing instances
+      if (audioContextRef.current?.state !== 'closed') {
+        try {
+          await audioContextRef.current?.close();
+        } catch (error) {
+          console.log("AudioContext already closed");
+        }
+      }
+      audioContextRef.current = null;
+
+      // Only attempt to release VAD if it exists and hasn't been released
+      if (vadInstance.current) {
+        try {
+          await vadInstance.current.release();
+        } catch (error) {
+          console.log("VAD instance already released");
+        }
+        vadInstance.current = null;
+      }
+
+      // Initialize new instances
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
       const audioContext = new AudioContext();
       audioContextRef.current = audioContext;
 
+      // Initialize VAD instance first
+      try {
+        vadInstance.current = await initializeVAD("/models/silero_vad_v5.onnx");
+      } catch (error) {
+        console.error("Failed to initialize VAD:", error);
+        throw error;
+      }
+
+      // Initialize state tensor with correct dimensions
+      const initialState = new Float32Array(2 * 1 * 128).fill(0);
+      const stateTensor = new ort.Tensor('float32', initialState, [2, 1, 128]);
+
       const source = audioContext.createMediaStreamSource(stream);
       const analyser = audioContext.createAnalyser();
-      source.connect(analyser);
+      const processor = audioContext.createScriptProcessor(1024, 1, 1);
 
-      analyser.fftSize = 256;
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      analyser.connect(processor);
+      processor.connect(audioContext.destination);
 
       const recorder = new MediaRecorder(stream);
-      const audioChunks: Blob[] = [];
+      const audioChunks: BlobPart[] = [];
 
       recorder.ondataavailable = (event) => {
         audioChunks.push(event.data);
       };
 
       recorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
-        console.log("Audio recording complete.");
-
         try {
-          // Convert WebM to AudioBuffer
+          const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+          console.log("Audio recording complete.");
+
+          if (!audioContextRef.current) {
+            throw new Error("Audio context is not initialized");
+          }
+
           const arrayBuffer = await audioBlob.arrayBuffer();
-          const audioContext = new AudioContext();
-          const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-          
-          // Convert AudioBuffer to PCM and encode to MP3
+          const audioBuffer = await audioContextRef.current.decodeAudioData(arrayBuffer);
           const mp3Blob = await convertAndEncode(audioBuffer);
-          
-          // Create URL and play for testing
+
           const audioURL = URL.createObjectURL(mp3Blob);
           const audioElement = new Audio(audioURL);
-          audioElement.play();
-  
-          // Call API with mp3Blob
+          //audioElement.play();
+
           fetchData(mp3Blob, null);
         } catch (error) {
           console.error("Error processing audio:", error);
@@ -80,36 +140,66 @@ export function ChatInterface() {
       setIsListening(true);
       console.log("Recording started.");
 
-      // Grace period before starting silence detection
-      const gracePeriod = 2000; // 2 seconds
-      setTimeout(() => {
-        detectSilence(analyser, dataArray); // Start detecting silence after grace period
-      }, gracePeriod);
+      let lastVADCheck = Date.now();
+      const VAD_CHECK_INTERVAL = 250; // Check every 250ms
+      const MAX_RECORDING_TIME = 120000; // Maximum recording time (2 minutes)
+      let consecutiveSilenceCount = 0;
+      const SILENCE_THRESHOLD = 12; // 3 seconds of silence (12 * 250ms)
+      let lastTenResults: boolean[] = [];
 
+      processor.onaudioprocess = async (event) => {
+        const now = Date.now();
+        
+        if (now - recordingStartTime.current > MAX_RECORDING_TIME) {
+          console.log("Maximum recording time reached");
+          stopRecording();
+          return;
+        }
+
+        if (now - lastVADCheck >= VAD_CHECK_INTERVAL) {
+          const audioData = event.inputBuffer.getChannelData(0);
+          const isSpeaking = await runVAD(audioData, stateTensor);
+          
+          // Keep track of last 10 results for more stable detection
+          lastTenResults.push(isSpeaking);
+          if (lastTenResults.length > 10) {
+            lastTenResults.shift();
+          }
+
+          // Only consider it silence if 80% of recent checks detected silence
+          const silenceDetected = lastTenResults.length >= 5 && 
+                                (lastTenResults.filter(x => !x).length / lastTenResults.length) >= 0.8;
+
+          if (silenceDetected) {
+            consecutiveSilenceCount++;
+            console.log(`Silence frame ${consecutiveSilenceCount}/${SILENCE_THRESHOLD}`);
+            if (consecutiveSilenceCount >= SILENCE_THRESHOLD) {
+              console.log("Extended silence detected. Stopping recording...");
+              stopRecording();
+            }
+          } else {
+            consecutiveSilenceCount = 0; // Reset counter completely when speech is detected
+          }
+          lastVADCheck = now;
+        }
+      };
     } catch (error) {
       console.error("Error starting audio session:", error);
     }
   };
-
-
-  const convertAndEncode = async (audioBuffer: AudioBuffer): Promise<Blob> => {
-    // Get audio data
-    const samples = audioBuffer.getChannelData(0); // Get mono channel
+  
+  const convertAndEncode = async (audioBuffer: AudioBuffer) => {
+    const samples = audioBuffer.getChannelData(0);
     const sampleRate = audioBuffer.sampleRate;
-    
-    // Convert to 16-bit PCM
     const pcmData = new Int16Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
-      pcmData[i] = samples[i] < 0 ? samples[i] * 0x8000 : samples[i] * 0x7FFF;
+      pcmData[i] = samples[i] < 0 ? samples[i] * 0x8000 : samples[i] * 0x7fff;
     }
-    
-    // Initialize MP3 encoder
-    const kbps = 128;
-    console.log(Mp3Encoder);
-    const mp3encoder = new Mp3Encoder(1, sampleRate, kbps);
-    const mp3Data: Int8Array[] = [];
   
-    // Encode PCM data
+    const kbps = 128;
+    const mp3encoder = new Mp3Encoder(1, sampleRate, kbps);
+    const mp3Data = [];
+  
     const sampleBlockSize = 1152;
     for (let i = 0; i < pcmData.length; i += sampleBlockSize) {
       const sampleChunk = pcmData.subarray(i, i + sampleBlockSize);
@@ -119,62 +209,79 @@ export function ChatInterface() {
       }
     }
   
-    // Get the last buffer of data
     const end = mp3encoder.flush();
     if (end.length > 0) {
       mp3Data.push(end);
     }
   
-    return new Blob(mp3Data, { type: 'audio/mp3' });
+    return new Blob(mp3Data, { type: "audio/mp3" });
   };
-
-  const detectSilence = (analyser: AnalyserNode, dataArray: Uint8Array) => {
-    const silenceThreshold = 160; // Adjust threshold for silence
-    const silenceDuration = 3000; // Time (in ms) to confirm silence
-    let silenceStartTime: number | null = null;
-
-    const checkSilence = () => {
-      analyser.getByteFrequencyData(dataArray);
-      const maxVolume = Math.max(...dataArray);
-      console.log(`Max volume: ${maxVolume}`); // Log max volume for debugging
-
-      if (maxVolume < silenceThreshold) {
-        // Start tracking silence duration
-        if (silenceStartTime === null) {
-          silenceStartTime = performance.now();
-          console.log("Silence started...");
-        } else if (performance.now() - silenceStartTime > silenceDuration) {
-          console.log("Silence confirmed. Stopping recording...");
-          stopRecording();
-          return;
-        }
-      } else {
-        // Reset silence timer if sound is detected
-        if (silenceStartTime !== null) {
-          console.log("Sound detected. Resetting silence timer.");
-        }
-        silenceStartTime = null;
-      }
-
-      requestAnimationFrame(checkSilence); // Continue checking for silence
-    };
-
-    checkSilence();
-  };
-
+  
   const stopRecording = () => {
     try {
-      if (mediaRecorderRef.current) {
-        mediaRecorderRef.current.stop(); // Stop MediaRecorder
-        mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop()); // Close all media tracks
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+        mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
       }
-      if (audioContextRef.current) {
-        audioContextRef.current.close(); // Close AudioContext
+      
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close();
       }
+
+      if (vadInstance.current) {
+        try {
+          vadInstance.current.release();
+        } catch (error) {
+          console.error("Error releasing VAD instance:", error);
+        }
+      }
+
       setIsListening(false);
       console.log("Recording stopped.");
     } catch (error) {
       console.error("Error stopping recording:", error);
+    }
+  };
+
+  const initializeVAD = async (modelPath: string) => {
+    try {
+      const session = await ort.InferenceSession.create(modelPath); // Load ONNX model
+      return session;
+    } catch (error) {
+      console.error("Error loading VAD model:", error);
+      throw error;
+    }
+  };
+
+  const runVAD = async (audioData: Float32Array, state: ort.Tensor) => {
+    try {
+      if (!vadInstance.current || !audioContextRef.current) {
+        console.error("VAD instance or audio context is not initialized.");
+        return true;
+      }
+
+      // Reshape audio data to match expected dimensions (2D)
+      const reshapedData = audioData.slice(0, 128);
+      const audioTensor = new ort.Tensor('float32', reshapedData, [1, 128]);
+      const sampleRate = Math.floor(audioContextRef.current.sampleRate);
+
+      // Run inference with both audio and state inputs
+      const feeds = {
+        input: audioTensor,
+        state: state,
+        sr: new ort.Tensor('int64', [sampleRate])
+      };
+
+      const output = await vadInstance.current.run(feeds);
+      const prediction = Number(output.output.data[0]);
+      
+      console.log("VAD prediction:", prediction);
+      
+      // Much lower threshold for more sensitive speech detection
+      return prediction > 0.015;
+    } catch (error) {
+      console.error("Error running VAD:", error);
+      return true;
     }
   };
 
@@ -211,8 +318,10 @@ export function ChatInterface() {
     }
   };
 
-  const handleFileChange = (event) => {
-    setUploadedFile(event.target.files[0]);
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files && event.target.files[0]) {
+      setUploadedFile(event.target.files[0]);
+    }
   };
 
   const handleTextareaResize = (textarea: HTMLTextAreaElement) => {
@@ -222,6 +331,8 @@ export function ChatInterface() {
 
   const startSession = () => {
     setSessionStarted(true);
+    // Start voice detection instead of directly starting recording
+    startVoiceDetection();
   };
 
   useEffect(() => {
@@ -248,7 +359,7 @@ export function ChatInterface() {
   }, [inputMode]);
 
 
-  const fetchData = async (audioBlob, textInput) => {
+  const fetchData = async (audioBlob: Blob | null, textInput: string | null) => {
     try {
       let response;
 
@@ -285,40 +396,184 @@ export function ChatInterface() {
       }
 
       const result = await response.json();
-      console.log("Response:", result.message.content);
-      setMessage(result["message"]["content"]);
+      console.log("Response:", result);
+      
+      // Update the text message
+      if (result.text_response && result.text_response.message) {
+        setMessage(result.text_response.message.content);
+      }
+
+      // Handle audio response
+      if (result.audio_info) {
+        // Create audio URL and play
+        const audioUrl = `http://127.0.0.1:8000${result.audio_info.audio_url}`;
+        if (audioRef.current) {
+          audioRef.current.src = audioUrl;
+          audioRef.current.play();
+          setIsPlaying(true);
+        }
+      }
     } catch (err) {
       console.error("Error fetching data:", err);
     }
   };
 
+  // Audio element event handlers
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.onended = () => {
+        setIsPlaying(false);
+        // Start listening for voice after audio ends
+        startVoiceDetection();
+      };
+    }
+  }, []);
+
+  const startVoiceDetection = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      const audioContext = new AudioContext();
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      const processor = audioContext.createScriptProcessor(1024, 1, 1);
+      
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      analyser.connect(processor);
+      processor.connect(audioContext.destination);
+
+      let voiceDetected = false;
+      const VOICE_THRESHOLD = 0.02; // Adjust this value based on testing
+
+      processor.onaudioprocess = (e) => {
+        const inputData = e.inputBuffer.getChannelData(0);
+        const inputDataLength = inputData.length;
+        let total = 0;
+
+        // Calculate average volume
+        for (let i = 0; i < inputDataLength; i++) {
+          total += Math.abs(inputData[i]);
+        }
+        const average = total / inputDataLength;
+
+        // If voice detected and not already recording
+        if (average > VOICE_THRESHOLD && !voiceDetected && !isListening) {
+          voiceDetected = true;
+          startRecording();
+        }
+      };
+
+      // Cleanup function
+      return () => {
+        processor.disconnect();
+        analyser.disconnect();
+        source.disconnect();
+        stream.getTracks().forEach(track => track.stop());
+      };
+    } catch (error) {
+      console.error("Error starting voice detection:", error);
+    }
+  };
 
   const handleClose = () => {
-    router.push("/");
+    // Stop any ongoing recording and clean up media recorder
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+        mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
+      }
+    } catch (error) {
+      console.log("Media recorder already cleaned up");
+    }
+    mediaRecorderRef.current = null;
+
+    // Close audio context
+    try {
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close();
+      }
+    } catch (error) {
+      console.log("Audio context already closed");
+    }
+    audioContextRef.current = null;
+
+    // Release VAD instance if it exists and is valid
+    if (vadInstance.current) {
+      try {
+        // Check if the session is still valid before releasing
+        if (vadInstance.current.inputNames && vadInstance.current.inputNames.length > 0) {
+          vadInstance.current.release();
+        }
+      } catch (error) {
+        console.log("VAD instance already released or invalid");
+      }
+    }
+    vadInstance.current = null;
+
+    // Stop any playing audio
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current.load(); // Force reload to clear any pending operations
+      } catch (error) {
+        console.log("Audio element already cleaned up");
+      }
+    }
+
+    // Reset all states to initial values
+    setIsListening(false);
+    setIsPlaying(false);
+    setSessionStarted(false);
+    setInputMode("voice");
+    setInputText("");
+    setMessage("Hi, How may I assist you today?");
+    setDisplayedMessage("");
+    setMenuOpen(false);
+    setVanishMode(false);
+    setShowMessageBubble(false);
   };
 
   return (
     <div className="relative h-screen w-full bg-white overflow-hidden">
+      {/* Hidden audio element for TTS playback */}
+      <audio 
+        ref={audioRef}
+        onEnded={() => setIsPlaying(false)}
+        onError={(e) => {
+          console.error("Audio playback error:", e);
+          setIsPlaying(false);
+        }}
+      />
+      
       {/* Top Bar */}
       <div className="absolute top-0 left-0 right-0 flex justify-between items-center p-4 z-20">
-        <motion.button
+        <MotionButton
           ref={menuButtonRef}
           whileHover={{ scale: 1.1 }}
           whileTap={{ scale: 0.9 }}
           onClick={toggleMenu}
+          className="hover:bg-gray-100 p-2 rounded-full"
         >
           <Menu className="h-6 w-6" />
-        </motion.button>
+        </MotionButton>
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium">vanish mode</span>
-          <motion.div
+          <MotionDiv
             className="relative w-12 h-6 rounded-full cursor-pointer"
             style={{
               backgroundColor: vanishMode ? "#FCD34D" : "#E5E7EB",
             }}
             onClick={() => setVanishMode(!vanishMode)}
           >
-            <motion.div
+            <MotionDiv
               className="absolute w-5 h-5 bg-white rounded-full shadow-sm"
               style={{
                 top: "2px",
@@ -333,7 +588,7 @@ export function ChatInterface() {
                 damping: 30,
               }}
             />
-          </motion.div>
+          </MotionDiv>
         </div>
       </div>
 
@@ -432,7 +687,6 @@ export function ChatInterface() {
                 className="bg-yellow-400 hover:bg-yellow-500 text-black px-8 py-6 text-lg rounded-full"
                 onClick={() => {
                   startSession();
-                  startRecording();
                 }
                 }
 
@@ -518,7 +772,7 @@ export function ChatInterface() {
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
-                            fetchData(undefined, inputText);
+                            fetchData(null, inputText);
                             setInputText("");
                           }
                         }}
@@ -535,7 +789,7 @@ export function ChatInterface() {
                         whileTap={{ scale: 0.9 }}
                         disabled={isDisabled}
                         onClick={() => {
-                          fetchData(undefined, inputText)
+                          fetchData(null, inputText);
                           setInputText("");
                         }}
                       >

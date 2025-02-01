@@ -1,9 +1,15 @@
 from fastapi import FastAPI, HTTPException, UploadFile, File, Request
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 import logging
 from whisper_utils import transcribe_audio
+from tts_utils import generate_speech
+from fastapi.responses import FileResponse
 import requests
+import os
+from pathlib import Path
+import re
 
 # Read preamble from the text file
 def get_preamble():
@@ -17,11 +23,16 @@ logger = logging.getLogger(__name__)
 # FastAPI instance
 app = FastAPI()
 
+# Create and mount the audio_output directory
+audio_output_dir = os.path.join(os.path.dirname(__file__), "audio_output")
+os.makedirs(audio_output_dir, exist_ok=True)
+app.mount("/audio", StaticFiles(directory=audio_output_dir), name="audio")
+
 # Allowed origins for CORS
 origins = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-    "http://127.0.0.1:51535"
+    "http://127.0.0.1:51535",
     "http://192.168.233.1:3000"
 ]
 
@@ -41,9 +52,24 @@ URL = "http://localhost:11434/api/chat"
 class TextInput(BaseModel):
     data: str
 
+def process_response_text(text: str) -> str:
+    """
+    Process the response text:
+    1. Remove content between <think> tags
+    2. Remove any remaining double quotes
+    3. Clean up any extra whitespace
+    """
+    # Remove content between <think> tags
+    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
+    # Remove double quotes
+    text = text.replace('"', '')
+    # Clean up extra whitespace
+    text = ' '.join(text.split())
+    return text.strip()
+
 @app.post("/fetch-data")
 async def fetch_data(
-    request: Request, # For extracting JSON body manually
+    request: Request,
     file: UploadFile = File(None),   
 ):
     """
@@ -75,21 +101,53 @@ async def fetch_data(
                 status_code=400, detail="Either text or audio input is required."
             )
 
+        print("user_input: ", user_input)
         # Prepare payload for the Llama model
         payload = {
+            # "model": "deepseek-r1:8b",
             "model": "llama3.2",
             "messages": [
                 {"role": "system", "content": get_preamble()},
+                {"role": "system", "content": "You must always respond in English, regardless of the input language."},
                 {"role": "user", "content": user_input}
             ],
-            "stream": False
+            "stream": False,
+            "options": {
+                "temperature": 0.7,
+                "language": "english"
+            }
         }
 
         # Send request to Llama API
         response = requests.post(URL, json=payload)
-        response.raise_for_status()  # Ensure no HTTP errors
-
-        return response.json()
+        response.raise_for_status()
+        
+        # Get and process the response text from Llama
+        llama_response = response.json()
+        raw_response_text = llama_response.get("message", {}).get("content", "")
+        processed_text = process_response_text(raw_response_text)
+        
+        # Update the response with processed text
+        llama_response["message"]["content"] = processed_text
+        
+        # Generate speech from the processed text
+        audio_info = generate_speech(processed_text)
+        
+        # Prepare response
+        api_response = {
+            "text_response": llama_response,
+            "audio_info": None
+        }
+        
+        # Add audio info if generation was successful
+        if audio_info:
+            api_response["audio_info"] = {
+                "session_id": audio_info["session_id"],
+                "audio_url": f"/audio/{audio_info['chunk_path']}"
+            }
+        
+        # Return response
+        return api_response
 
     except HTTPException as e:
         logger.error(f"HTTP error: {e.detail}")

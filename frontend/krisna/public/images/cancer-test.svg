@@ -1,0 +1,8 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="200" height="200" rx="10" fill="#00BCD4"/>
+  <path d="M80 60H120V140H80V60Z" fill="#FFFFFF"/>
+  <path d="M90 80H110V90H90V80Z" fill="#00BCD4"/>
+  <path d="M90 100H110V110H90V100Z" fill="#00BCD4"/>
+  <path d="M90 120H110V130H90V120Z" fill="#00BCD4"/>
+  <text x="100" y="170" font-family="Arial" font-size="16" fill="white" text-anchor="middle">Grail Cancer Test</text>
+</svg> 

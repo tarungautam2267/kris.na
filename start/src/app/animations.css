@@ -1,0 +1,213 @@
+@keyframes breathing-glow {
+  0%, 100% {
+    transform: scale(0.95) translate(0, 0) rotate(-0.5deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.15) translate(8px, -6px) rotate(0.5deg);
+    opacity: 1;
+  }
+}
+
+/* Hide scrollbar for chat area */
+.scrollbar-hide {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;  /* Chrome, Safari and Opera */
+}
+
+@keyframes floating-blur {
+  0%   { transform: translate(0, 0) scale(1); }
+  12%  { transform: translate(20px, -15px) scale(1.05); }
+  25%  { transform: translate(-10px, 25px) scale(0.95); }
+  37%  { transform: translate(30px, 10px) scale(1.08); }
+  50%  { transform: translate(0px, -25px) scale(0.97); }
+  62%  { transform: translate(-25px, -10px) scale(1.02); }
+  75%  { transform: translate(15px, 20px) scale(0.98); }
+  87%  { transform: translate(-20px, 0px) scale(1.06); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+@keyframes center-pulse {
+  0%, 100% {
+    transform: scale(0.92) translate(0, 0) rotate(0.2deg);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.18) translate(-6px, 4px) rotate(-0.3deg);
+    opacity: 0.7;
+  }
+}
+
+@keyframes gentle-wave {
+  0%, 100% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  25% {
+    transform: translate(-30px, 20px) scale(1.05) rotate(1deg);
+  }
+  50% {
+    transform: translate(25px, -15px) scale(0.95) rotate(-0.8deg);
+  }
+  75% {
+    transform: translate(-20px, -25px) scale(1.03) rotate(0.5deg);
+  }
+}
+
+@keyframes slow-drift {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(-40px, 30px) scale(1.06);
+  }
+  66% {
+    transform: translate(35px, -20px) scale(0.94);
+  }
+}
+
+@keyframes organic-flow {
+  0%, 100% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  20% {
+    transform: translate(25px, -35px) scale(1.08) rotate(1.5deg);
+  }
+  40% {
+    transform: translate(-20px, 40px) scale(0.92) rotate(-1deg);
+  }
+  60% {
+    transform: translate(35px, 10px) scale(1.05) rotate(0.8deg);
+  }
+  80% {
+    transform: translate(-30px, -25px) scale(0.96) rotate(-0.5deg);
+  }
+}
+
+/* Keyframe animations for the smoke effect - Perfectly Smooth Flow */
+@keyframes move-denser-center {
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+    opacity: 0.6;
+  }
+  /* 40% {
+    transform: translate(22vw, -22vh) scale(1.05) rotate(1deg);
+    opacity: 0.85;
+  } */
+  100% {
+    transform: translate(55vw, -55vh) scale(1) rotate(-3deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes move-main-blur {
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+
+  100% {
+    transform: translate(60vw, -50vh) scale(1) rotate(1deg);
+  }
+}
+
+@keyframes move-wide-glow {
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  /* 45% {
+    transform: translate(16vw, -22vh) scale(1.06, 0.95) rotate(3deg);
+  } */
+  100% {
+    transform: translate(35vw, -50vh) scale(1) rotate(-1deg);
+  }
+}
+
+.animate-subtle-breathe {
+  animation: breathing-glow 7s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-subtle-float {
+  animation: floating-blur 28s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.animate-subtle-pulse {
+  animation: center-pulse 6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-gentle-wave {
+  animation: gentle-wave 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-slow-drift {
+  animation: slow-drift 5s cubic-bezier(0.25, 0, 0.75, 1) infinite;
+}
+
+.animate-organic-flow {
+  animation: organic-flow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Classes to apply the animations - Perfectly Smooth Flow */
+.animate-denser-center {
+  animation: move-denser-center 2s ease-in-out forwards;
+}
+
+.animate-main-blur {
+  animation: move-main-blur 2s ease-in-out forwards;
+}
+
+.animate-wide-glow {
+  animation: move-wide-glow 2s ease-in-out forwards;
+}
+
+/* Intriguing Button Animation */
+@keyframes pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(255, 82, 2, 0.3), 0 0 16px rgba(255, 82, 2, 0.1);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(255, 82, 2, 0.5), 0 0 32px rgba(255, 82, 2, 0.2);
+    transform: scale(1.02);
+  }
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 2s ease-in-out infinite;
+}
+
+/* Chat transition animations */
+@keyframes slideInFromRight {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slideUpFromBottom {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeInUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+} 

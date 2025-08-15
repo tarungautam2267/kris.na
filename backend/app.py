@@ -56,16 +56,25 @@ def process_response_text(text: str) -> str:
     """
     Process the response text:
     1. Remove content between <think> tags
-    2. Remove any remaining double quotes
+    2. Remove any remaining quotes carefully
     3. Clean up any extra whitespace
     """
+    logger.info(f"Original text: {repr(text)}")
+    
     # Remove content between <think> tags
     text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
-    # Remove double quotes
-    text = text.replace('"', '')
+    
+    # Remove quotes more carefully - only leading/trailing quotes that wrap the entire response
+    text = text.strip()
+    if text.startswith('"') and text.endswith('"') and text.count('"') == 2:
+        text = text[1:-1]
+    
     # Clean up extra whitespace
     text = ' '.join(text.split())
-    return text.strip()
+    
+    processed = text.strip()
+    logger.info(f"Processed text: {repr(processed)}")
+    return processed
 
 @app.post("/fetch-data")
 async def fetch_data(
@@ -82,8 +91,9 @@ async def fetch_data(
         if file is None:
             body = await request.json()
             user_input = body.get("data", None)
+            include_audio = body.get("include_audio", False)  # Default to False to prevent unnecessary audio generation
             if user_input:
-                logger.info("Received text input.")
+                logger.info(f"Received text input. Audio requested: {include_audio}")
             else:
                 raise HTTPException(
                     status_code=400, detail="No text input found in the request."
@@ -95,6 +105,7 @@ async def fetch_data(
             file_content = await file.read()
             input_format = file.filename.split(".")[-1].lower()
             user_input = transcribe_audio(file_content, input_format)
+            include_audio = True  # Always include audio for voice input requests
 
         else:
             raise HTTPException(
@@ -130,21 +141,25 @@ async def fetch_data(
         # Update the response with processed text
         llama_response["message"]["content"] = processed_text
         
-        # Generate speech from the processed text
-        audio_info = generate_speech(processed_text)
-        
         # Prepare response
         api_response = {
             "text_response": llama_response,
             "audio_info": None
         }
         
-        # Add audio info if generation was successful
-        if audio_info:
-            api_response["audio_info"] = {
-                "session_id": audio_info["session_id"],
-                "audio_url": f"/audio/{audio_info['chunk_path']}"
-            }
+        # Generate speech only if audio is requested
+        if include_audio:
+            logger.info("Generating audio response...")
+            audio_info = generate_speech(processed_text)
+            
+            # Add audio info if generation was successful
+            if audio_info:
+                api_response["audio_info"] = {
+                    "session_id": audio_info["session_id"],
+                    "audio_url": f"/audio/{audio_info['chunk_path']}"
+                }
+        else:
+            logger.info("Audio not requested, skipping audio generation.")
         
         # Return response
         return api_response

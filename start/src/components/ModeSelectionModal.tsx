@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mic, MessageSquare, ArrowRight } from "lucide-react";
+import { supabase } from "@/lib/supabaseClient";
 
 interface ModeSelectionModalProps {
   isOpen: boolean;
@@ -9,12 +10,38 @@ interface ModeSelectionModalProps {
 
 export default function ModeSelectionModal({ isOpen, onModeSelect }: ModeSelectionModalProps) {
   const [selectedMode, setSelectedMode] = useState<"voice" | "text" | null>(null);
+  const [isCheckingUser, setIsCheckingUser] = useState(true);
+
+  useEffect(() => {
+    // Check if user is logged in when modal is supposed to open
+    if (isOpen) {
+      const checkUserSession = async () => {
+        setIsCheckingUser(true);
+        const { data } = await supabase.auth.getUser();
+        
+        if (data.user) {
+          // If user is found, automatically select text mode and skip modal
+          onModeSelect("text");
+          setIsCheckingUser(false);
+        } else {
+          setIsCheckingUser(false);
+        }
+      };
+      
+      checkUserSession();
+    }
+  }, [isOpen, onModeSelect]);
 
   const handleContinue = () => {
     if (selectedMode) {
       onModeSelect(selectedMode);
     }
   };
+
+  // Don't render anything while checking user or if user is found
+  if (isCheckingUser) {
+    return null;
+  }
 
   return (
     <AnimatePresence>

@@ -8,6 +8,8 @@ import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ChatService } from "@/services/chatService";
 import ModeSelectionModal from "@/components/ModeSelectionModal";
 import { Keyboard } from "lucide-react";
+import { supabase } from "@/lib/supabaseClient";
+import SigninOverlay from "@/components/SigninOverlay";
 
 const INITIAL_MESSAGES = [
   { id: 1, text: "Hello, baby gurl", sender: "ai" },
@@ -15,6 +17,8 @@ const INITIAL_MESSAGES = [
 ];
 
 export default function NewHomePage() {
+  const [user, setUser] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
   const [isTextVisible, setIsTextVisible] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [isSecondaryTextVisible, setIsSecondaryTextVisible] = useState(false);
@@ -43,6 +47,9 @@ export default function NewHomePage() {
   const [showModeModal, setShowModeModal] = useState(true);
   const [selectedMode, setSelectedMode] = useState<"voice" | "text" | null>(null);
   const [showTextModeButton, setShowTextModeButton] = useState(false);
+
+  // Sign-in overlay state
+  const [showSigninOverlay, setShowSigninOverlay] = useState(false);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -317,6 +324,45 @@ export default function NewHomePage() {
     }
   };
 
+  useEffect(() => {
+    const getSession = async () => {
+      const { data } = await supabase.auth.getUser();
+      if (data.user) {
+        setUser(data.user);
+        
+        // Skip the mode selection modal and default to text mode
+        setShowModeModal(false);
+        setSelectedMode("text");
+        
+        // Set up the chat interface since we're skipping the modal
+        setIsVoiceMode(false);
+      }
+    };
+    getSession();
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    setIsLoading(true);
+    try {
+
+      const newWindow = window.open("", "_blank", "width=600,height=600");
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin, // Redirect back to your app after login
+        },
+      });
+      if (data) {
+        console.error("Error signing in with Google:");
+        newWindow.close();
+      }
+    } catch (error) {
+      console.error("Unexpected error during Google sign-in:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <main className="relative min-h-screen w-full flex items-center justify-center bg-white overflow-hidden">
       {/* Mode Selection Modal */}
@@ -390,22 +436,52 @@ export default function NewHomePage() {
 
           {/* Auth Buttons Container */}
           <div
-            className="flex gap-4 items-center px-6 py-2 rounded-lg text-white font-normal text-sm"
-            style={{
-              backgroundColor: 'rgba(0, 0, 0, 0.2)',
-              backdropFilter: 'blur(10px)',
-              WebkitBackdropFilter: 'blur(10px)',
-              border: '1px solid rgba(255, 255, 255, 0.15)'
-            }}
-          >
-            <button className="hover:opacity-80 transition-opacity">
-              sign in
-            </button>
-            <span className="opacity-50">|</span>
-            <button className="hover:opacity-80 transition-opacity">
-              sign up
-            </button>
-          </div>
+  className="flex gap-4 items-center px-6 py-2 rounded-lg text-white font-normal text-sm"
+  style={{
+    backgroundColor: 'rgba(0, 0, 0, 0.2)',
+    backdropFilter: 'blur(10px)',
+    WebkitBackdropFilter: 'blur(10px)',
+    border: '1px solid rgba(255, 255, 255, 0.15)',
+  }}
+>
+  {user ? (
+    <div className="flex items-center gap-4">
+      <span className="text-sm font-medium text-white">
+        Welcome, {user.user_metadata?.full_name || user.email}
+      </span>
+      <button
+        onClick={async () => {
+          const { error } = await supabase.auth.signOut();
+          if (!error) {
+            setUser(null);
+            window.location.reload();
+          }
+        }}
+        className="hover:opacity-80 transition-opacity"
+      >
+        Logout
+      </button>
+    </div>
+  ) : (
+    <>
+      <button
+        onClick={() => setShowSigninOverlay(true)}
+        className="hover:opacity-80 transition-opacity"
+        disabled={isLoading}
+      >
+        {isLoading ? 'Signing in...' : 'Sign In'}
+      </button>
+      <span className="opacity-50">|</span>
+      <button
+        onClick={() => setShowSigninOverlay(true)}
+        className="hover:opacity-80 transition-opacity"
+        disabled={isLoading}
+      >
+        {isLoading ? 'Signing up...' : 'Sign Up'}
+      </button>
+    </>
+  )}
+</div>
         </div>
       </header>
 
@@ -813,7 +889,10 @@ export default function NewHomePage() {
         </button>
       </div>
 
-
+      {/* Signin Overlay */}
+      {showSigninOverlay && (
+        <SigninOverlay onClose={() => setShowSigninOverlay(false)} />
+      )}
     </main>
   );
-} 
+}

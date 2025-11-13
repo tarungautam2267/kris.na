@@ -6,6 +6,7 @@ import { TextAnimate } from "@/components/magicui/text-animate";
 import { TextGenerateEffect } from "@/components/ui/text-generate-effect";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ChatService } from "@/services/chatService";
+import { WhisperLiveService } from "@/services/whisperLiveService";
 import ModeSelectionModal from "@/components/ModeSelectionModal";
 import { Keyboard } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
@@ -184,7 +185,31 @@ export default function NewHomePage() {
       setIsButtonVisible(false);
 
       if (selectedMode === "voice") {
-        // Enable voice mode and start voice response
+        // Enable voice mode and start WhisperLive transcription
+        console.log('[Voice Mode] Starting WhisperLive transcription...');
+        
+        const whisperService = WhisperLiveService.getInstance();
+        
+        // Set up transcription callback
+        whisperService.onTranscription((data) => {
+          console.log('[Voice Mode] Transcription received:', data);
+          // Additional UI updates can be added here later if needed
+        });
+
+        // Set up status callback
+        whisperService.onStatus((status) => {
+          console.log('[Voice Mode] Status update:', status);
+        });
+
+        // Start recording and transcription
+        const started = await whisperService.startRecording();
+        if (started) {
+          console.log('[Voice Mode] WhisperLive started successfully');
+        } else {
+          console.error('[Voice Mode] Failed to start WhisperLive');
+        }
+
+        // Still show the voice response UI for now
         await handleVoiceResponse();
       } else {
         // Start traditional chat mode

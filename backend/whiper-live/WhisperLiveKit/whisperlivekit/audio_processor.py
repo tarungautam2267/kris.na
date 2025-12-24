@@ -1,5 +1,6 @@
 import asyncio
 import numpy as np
+import time as time_module
 from time import time, sleep
 import math
 import logging
@@ -122,6 +123,18 @@ class AudioProcessor:
         self.transcription = None
         self.translation = None
         self.diarization = None
+        self.turn_detector = models.turn_detector
+        self.llm_client = None
+        self.turn_detection_task = None
+        self.last_turn_transcription = ""
+        
+        # LLM exchange tracking - store user text + LLM response as a pair
+        self.pending_llm_exchange = None  # Will store {"user": "...", "llm": "..."}
+        
+        # Decision gate tracking
+        self.high_probability_start_time = None  # Track when probability first exceeded threshold
+        self.last_silence_start = None  # Track when silence started
+        self.silence_duration = 0.0  # Current silence duration in seconds
 
         if self.args.transcription:
             self.transcription = online_factory(self.args, models.asr)        
@@ -130,6 +143,28 @@ class AudioProcessor:
             self.diarization = online_diarization_factory(self.args, models.diarization_model)
         if models.translation_model:
             self.translation = online_translation_factory(self.args, models.translation_model)
+        
+        # Initialize LLM client if turn detection is enabled
+        llm_enabled = getattr(self.args, 'llm_enabled', False)
+        logger.info(f"DEBUG: args object type: {type(self.args)}")
+        logger.info(f"DEBUG: args.__dict__ keys: {list(vars(self.args).keys()) if hasattr(self.args, '__dict__') else 'NO DICT'}")
+        logger.info(f"DEBUG: llm_enabled value: {llm_enabled}")
+        logger.info(f"DEBUG: llm_enabled in vars: {'llm_enabled' in vars(self.args) if hasattr(self.args, '__dict__') else False}")
+        logger.info(f"DEBUG: turn_detector={self.turn_detector is not None}, llm_enabled={llm_enabled}")
+        
+        if self.turn_detector and llm_enabled:
+            from whisperlivekit.llm_client import LLMClient
+            logger.info(f"DEBUG: Initializing LLM client with provider={getattr(self.args, 'llm_provider', 'ollama')}, model={getattr(self.args, 'llm_model', 'llama3.2')}")
+            self.llm_client = LLMClient(
+                provider=getattr(self.args, 'llm_provider', 'ollama'),
+                model=getattr(self.args, 'llm_model', 'llama3.2'),
+                api_key=getattr(self.args, 'llm_api_key', None),
+                temperature=getattr(self.args, 'llm_temperature', 0.7),
+                max_tokens=getattr(self.args, 'llm_max_tokens', 500)
+            )
+            logger.info(f"DEBUG: LLM client initialized successfully: {self.llm_client}")
+        else:
+            logger.info(f"DEBUG: LLM client NOT initialized (turn_detector={self.turn_detector is not None}, llm_enabled={llm_enabled})")
 
     def convert_pcm_to_float(self, pcm_buffer):
         """Convert PCM buffer in s16le format to normalized NumPy array."""
@@ -471,11 +506,17 @@ class AudioProcessor:
                 response = FrontData(
                     status=response_status,
                     lines=lines,
-                    buffer_transcription=buffer_transcription.text.strip(),
+                    buffer_transcription=buffer_transcription.text.strip() if buffer_transcription else "",
                     buffer_diarization=buffer_diarization,
                     remaining_time_transcription=state.remaining_time_transcription,
-                    remaining_time_diarization=state.remaining_time_diarization if self.args.diarization else 0
+                    remaining_time_diarization=state.remaining_time_diarization if self.args.diarization else 0,
+                    llm_exchange=self.pending_llm_exchange  # Include LLM exchange if available
                 )
+                
+                # Clear the exchange after including it once
+                if self.pending_llm_exchange:
+                    logger.info(f"📤 Sending LLM exchange to frontend: {self.pending_llm_exchange}")
+                    self.pending_llm_exchange = None
                                 
                 should_push = (response != self.last_response_content)
                 if should_push and (lines or buffer_transcription or buffer_diarization or response_status == "no_audio_detected"):
@@ -536,11 +577,195 @@ class AudioProcessor:
             self.all_tasks_for_cleanup.append(self.translation_task)
             processing_tasks_for_watchdog.append(self.translation_task)
         
+        if self.turn_detector:
+            self.turn_detection_task = asyncio.create_task(self.turn_detection_processor())
+            self.all_tasks_for_cleanup.append(self.turn_detection_task)
+            processing_tasks_for_watchdog.append(self.turn_detection_task)
+        
         # Monitor overall system health
         self.watchdog_task = asyncio.create_task(self.watchdog(processing_tasks_for_watchdog))
         self.all_tasks_for_cleanup.append(self.watchdog_task)
         
         return self.results_formatter()
+
+    async def turn_detection_processor(self):
+        """Monitor turn detection and trigger LLM responses with decision gate."""
+        logger.info("Turn detection processor started")
+        check_interval = 0.1  # Check every 100ms
+        
+        # Decision gate thresholds - three-tier approach
+        # Fast trigger (statements): high probability + short silence
+        FAST_PROBABILITY_THRESHOLD = 0.88
+        FAST_PROBABILITY_DURATION_MS = 300
+        FAST_SILENCE_DURATION_MS = 250
+        
+        # Slow trigger (questions/uncertain): lower probability + longer silence
+        SLOW_PROBABILITY_THRESHOLD = 0.65
+        SLOW_PROBABILITY_DURATION_MS = 300
+        SLOW_SILENCE_DURATION_MS = 1000
+        
+        # Timeout trigger (failsafe): long silence regardless of probability
+        TIMEOUT_SILENCE_MS = 1500
+        
+        while True:
+            try:
+                if self.is_stopping:
+                    logger.info("Turn detection processor stopping")
+                    break
+                
+                await asyncio.sleep(check_interval)
+                
+                # Run turn detection
+                result = await asyncio.to_thread(self.turn_detector.detect_turn)
+                probability = result.get("probability", 0.0)
+                current_time = time_module.time()
+                
+                # Track high probability duration (using the lower threshold for tracking)
+                if probability >= SLOW_PROBABILITY_THRESHOLD:
+                    if self.high_probability_start_time is None:
+                        self.high_probability_start_time = current_time
+                        logger.debug(f"High probability started: {probability:.3f}")
+                else:
+                    # Reset if probability drops below threshold
+                    if self.high_probability_start_time is not None:
+                        logger.debug(f"High probability ended (dropped to {probability:.3f})")
+                    self.high_probability_start_time = None
+                
+                # Calculate sustained high probability duration
+                high_prob_duration_ms = 0
+                if self.high_probability_start_time is not None:
+                    high_prob_duration_ms = (current_time - self.high_probability_start_time) * 1000
+                
+                # Track silence duration (updated from VAD in handle_pcm_data)
+                # self.silence and self.start_silence are set by VAD
+                current_silence_ms = 0
+                if self.silence and hasattr(self, 'start_silence'):
+                    current_silence_ms = (current_time - self.start_silence) * 1000
+                
+                # Get current transcription
+                async with self.lock:
+                    current_transcription = self._get_full_transcription()
+                
+                # Check if transcription has changed
+                transcription_changed = (
+                    current_transcription and 
+                    current_transcription != self.last_turn_transcription
+                )
+                
+                # Decision gate: Three-tier approach
+                # Fast trigger: high confidence statements
+                fast_gate_met = (
+                    probability >= FAST_PROBABILITY_THRESHOLD and
+                    high_prob_duration_ms >= FAST_PROBABILITY_DURATION_MS and
+                    current_silence_ms >= FAST_SILENCE_DURATION_MS and
+                    transcription_changed
+                )
+                
+                # Slow trigger: lower confidence (questions) with longer silence
+                slow_gate_met = (
+                    probability >= SLOW_PROBABILITY_THRESHOLD and
+                    high_prob_duration_ms >= SLOW_PROBABILITY_DURATION_MS and
+                    current_silence_ms >= SLOW_SILENCE_DURATION_MS and
+                    transcription_changed
+                )
+                
+                # Timeout trigger: failsafe - long silence regardless of probability
+                timeout_gate_met = (
+                    current_silence_ms >= TIMEOUT_SILENCE_MS and
+                    transcription_changed
+                )
+                
+                decision_gate_met = fast_gate_met or slow_gate_met or timeout_gate_met
+                
+                # Debug logging every 5 seconds (to avoid spam)
+                if int(current_time) % 5 == 0 and check_interval == 0.1:
+                    logger.debug(
+                        f"Decision gate: prob={probability:.3f} (sustained={high_prob_duration_ms:.0f}ms), "
+                        f"silence={current_silence_ms:.0f}ms, transcription_changed={transcription_changed}, "
+                        f"fast={fast_gate_met}, slow={slow_gate_met}, timeout={timeout_gate_met}, gate_met={decision_gate_met}"
+                    )
+                
+                if decision_gate_met:
+                    gate_type = "FAST" if fast_gate_met else ("SLOW" if slow_gate_met else "TIMEOUT")
+                    logger.info(
+                        f"✓ Decision gate passed ({gate_type})! Probability={probability:.3f} (sustained {high_prob_duration_ms:.0f}ms), "
+                        f"Silence={current_silence_ms:.0f}ms, Transcription length={len(current_transcription)}"
+                    )
+                    
+                    # Wait a moment for any remaining audio to be processed by Whisper
+                    await asyncio.sleep(0.2)
+                    
+                    # Re-fetch transcription after wait
+                    async with self.lock:
+                        current_transcription = self._get_full_transcription()
+                    
+                    logger.info(f"Turn complete! Full transcription: {current_transcription}")
+                    self.last_turn_transcription = current_transcription
+                    
+                    # Reset decision gate state
+                    self.high_probability_start_time = None
+                    
+                    # Send to LLM if enabled
+                    if self.llm_client:
+                        try:
+                            logger.info(f"Sending to LLM: '{current_transcription}'")
+                            # Keep conversation history for context
+                            llm_response = await self.llm_client.chat(current_transcription)
+                            logger.info(f"LLM Response: {llm_response}")
+                            print(f"\n{'='*60}")
+                            print(f"USER: {current_transcription}")
+                            print(f"LLM:  {llm_response}")
+                            print(f"{'='*60}\n")
+                            
+                            # Store the exchange as a pair for frontend
+                            self.pending_llm_exchange = {
+                                "user": current_transcription,
+                                "llm": llm_response
+                            }
+                            
+                            # Clear transcription buffer after successful LLM call
+                            async with self.lock:
+                                self.tokens.clear()
+                                self.buffer_transcription = Transcript()  # Reset to empty transcript instead of None
+                                logger.info("✓ Transcription buffer cleared, ready for next turn")
+                            
+                            # Reset turn detector audio buffer
+                            self.turn_detector.reset()
+                            
+                        except Exception as e:
+                            logger.error(f"LLM error: {e}", exc_info=True)
+                    else:
+                        logger.warning("DEBUG: LLM client is None, skipping LLM call")
+                
+            except asyncio.CancelledError:
+                logger.info("Turn detection processor cancelled")
+                break
+            except Exception as e:
+                logger.error(f"Error in turn detection processor: {e}", exc_info=True)
+                await asyncio.sleep(1)
+        
+        logger.info("Turn detection processor finished")
+    
+    def _get_full_transcription(self):
+        """Get complete transcription text from validated tokens and buffer."""
+        # Combine validated tokens
+        validated_texts = [t.text for t in self.tokens if not getattr(t, 'is_dummy', False)]
+        full_text = self.sep.join(validated_texts)
+        
+        # Add buffer if available
+        if self.buffer_transcription and self.buffer_transcription.text:
+            if full_text:
+                full_text += self.sep + self.buffer_transcription.text
+            else:
+                full_text = self.buffer_transcription.text
+        
+        final_text = full_text.strip()
+        
+        # Only log when there's actual content (avoid spam)
+        if final_text:
+            logger.debug(f"_get_full_transcription: '{final_text}' (tokens={len(validated_texts)}, buffer={'yes' if self.buffer_transcription and self.buffer_transcription.text else 'no'})")
+        
+        return final_text
 
     async def watchdog(self, tasks_to_monitor):
         """Monitors the health of critical processing tasks."""
@@ -671,6 +896,10 @@ class AudioProcessor:
 
             if self.args.diarization and self.diarization_queue:
                 await self.diarization_queue.put(pcm_array.copy())
+            
+            # Fork audio to turn detector if enabled
+            if self.turn_detector:
+                await asyncio.to_thread(self.turn_detector.accumulate_audio, pcm_array.copy())
 
             self.silence_duration = 0.0
 

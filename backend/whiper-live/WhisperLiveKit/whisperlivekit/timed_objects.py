@@ -148,11 +148,12 @@ class Line(TimedText):
 class FrontData():
     status: str = ''
     error: str = ''
-    lines: list[Line] = field(default_factory=list)
+    lines: list = field(default_factory=list)
     buffer_transcription: str = ''
     buffer_diarization: str = ''
     remaining_time_transcription: float = 0.
     remaining_time_diarization: float = 0.
+    llm_exchange: Optional[dict] = None  # LLM exchange object with user and llm response
     
     def to_dict(self):
         _dict = {
@@ -165,6 +166,8 @@ class FrontData():
         }
         if self.error:
             _dict['error'] = self.error
+        if self.llm_exchange:  # Include LLM exchange if present
+            _dict['llm_exchange'] = self.llm_exchange
         return _dict
 
 @dataclass  

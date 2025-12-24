@@ -14,6 +14,12 @@ logger.setLevel(logging.DEBUG)
 args = parse_args()
 transcription_engine = None
 
+# DEBUG: Print all turn detection and LLM related args
+logger.info(f"DEBUG ARGS: turn_detection_enabled={getattr(args, 'turn_detection_enabled', 'NOT SET')}")
+logger.info(f"DEBUG ARGS: llm_enabled={getattr(args, 'llm_enabled', 'NOT SET')}")
+logger.info(f"DEBUG ARGS: llm_provider={getattr(args, 'llm_provider', 'NOT SET')}")
+logger.info(f"DEBUG ARGS: llm_model={getattr(args, 'llm_model', 'NOT SET')}")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):    
     global transcription_engine

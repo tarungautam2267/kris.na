@@ -44,6 +44,15 @@ class TranscriptionEngine:
             "pcm_input": False,
             "disable_punctuation_split" : False,
             "diarization_backend": "sortformer",
+            "turn_detection_enabled": False,
+            "turn_threshold": 0.70,
+            "turn_debounce": 0.5,
+            "llm_enabled": False,
+            "llm_provider": "ollama",
+            "llm_model": "llama3.2",
+            "llm_api_key": None,
+            "llm_temperature": 0.7,
+            "llm_max_tokens": 500,
         }
         global_params = update_with_kwargs(global_params, kwargs)
 
@@ -74,6 +83,7 @@ class TranscriptionEngine:
         self.tokenizer = None
         self.diarization = None
         self.vac_model = None
+        self.turn_detector = None
         
         if self.args.vac:
             from whisperlivekit.silero_vad_iterator import load_silero_vad
@@ -148,6 +158,28 @@ class TranscriptionEngine:
                 }
                 translation_params = update_with_kwargs(translation_params, kwargs)
                 self.translation_model = load_model([self.args.lan], **translation_params) #in the future we want to handle different languages for different speakers
+        
+        # Initialize Smart Turn Detector if enabled
+        if kwargs.get('turn_detection_enabled', False):
+            from whisperlivekit.smart_turn_detector import SmartTurnDetector
+            import os
+            
+            # Construct path to model in smart-turn folder
+            # core.py is in backend/whiper-live/WhisperLiveKit/whisperlivekit/core.py
+            # we need to go up 4 levels to backend/, then down to smart-turn/
+            backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            model_path = os.path.join(backend_dir, "smart-turn", "smart-turn-v3.0.onnx")
+            
+            turn_detection_params = {
+                "confidence_threshold": kwargs.get('turn_threshold', 0.7),
+                "debounce_duration": kwargs.get('turn_debounce', 0.5),
+            }
+            
+            self.turn_detector = SmartTurnDetector(
+                model_path=model_path,
+                **turn_detection_params
+            )
+        
         TranscriptionEngine._initialized = True
 
 

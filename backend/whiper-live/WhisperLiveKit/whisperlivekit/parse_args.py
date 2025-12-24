@@ -311,6 +311,82 @@ def parse_args():
         help="600M or 1.3B",
     )
 
+    # Turn Detection and LLM arguments
+    turn_detection_group = parser.add_argument_group('Turn Detection and LLM arguments')
+    
+    turn_detection_group.add_argument(
+        "--turn-detection",
+        action="store_true",
+        default=False,
+        dest="turn_detection_enabled",
+        help="Enable Smart Turn detection for automatic turn completion detection.",
+    )
+    
+    turn_detection_group.add_argument(
+        "--turn-threshold",
+        type=float,
+        default=0.7,
+        dest="turn_threshold",
+        help="Confidence threshold for turn detection (0.0-1.0). Higher = more confident detection required.",
+    )
+    
+    turn_detection_group.add_argument(
+        "--turn-debounce",
+        type=float,
+        default=0.5,
+        dest="turn_debounce",
+        help="Debounce duration in seconds between turn detections to prevent multiple triggers.",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-enabled",
+        action="store_true",
+        default=False,
+        dest="llm_enabled",
+        help="Enable LLM responses when turns are detected. Requires --turn-detection.",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-provider",
+        type=str,
+        default="ollama",
+        choices=["ollama", "openai", "anthropic"],
+        dest="llm_provider",
+        help="LLM provider to use for responses.",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-model",
+        type=str,
+        default="llama3.2",
+        dest="llm_model",
+        help="Model name for the LLM (e.g., 'llama3.2', 'gpt-4', 'claude-3-sonnet').",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-api-key",
+        type=str,
+        default=None,
+        dest="llm_api_key",
+        help="API key for OpenAI or Anthropic (not needed for Ollama).",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-temperature",
+        type=float,
+        default=0.7,
+        dest="llm_temperature",
+        help="Sampling temperature for LLM responses (0.0-1.0).",
+    )
+    
+    turn_detection_group.add_argument(
+        "--llm-max-tokens",
+        type=int,
+        default=500,
+        dest="llm_max_tokens",
+        help="Maximum tokens in LLM response.",
+    )
+
     args = parser.parse_args()
     
     args.transcription = not args.no_transcription

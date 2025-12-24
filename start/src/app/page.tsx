@@ -37,7 +37,7 @@ export default function NewHomePage() {
   
   // Voice mode states
   const [isVoiceMode, setIsVoiceMode] = useState(false);
-  const [voiceResponseText, setVoiceResponseText] = useState("");
+  const [voiceResponseText, setVoiceResponseText] = useState("Hi, How may I assist you today?");
   const [showVoiceResponse, setShowVoiceResponse] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -61,6 +61,11 @@ export default function NewHomePage() {
       scrollToBottom();
     }
   }, [messages, isAiThinking]);
+
+  // Debug: Monitor voiceResponseText changes
+  useEffect(() => {
+    console.log('[Voice Mode] 🔄 voiceResponseText state changed to:', voiceResponseText);
+  }, [voiceResponseText]);
 
   useEffect(() => {
     // Only start the animation sequence if mode has been selected
@@ -190,10 +195,16 @@ export default function NewHomePage() {
         
         const whisperService = WhisperLiveService.getInstance();
         
-        // Set up transcription callback
-        whisperService.onTranscription((data) => {
-          console.log('[Voice Mode] Transcription received:', data);
-          // Additional UI updates can be added here later if needed
+        // Set up LLM response callback - update UI when LLM responds
+        whisperService.onLLMResponse((userText, llmResponse) => {
+          console.log('[Voice Mode] 🎯 LLM Response Callback Triggered!');
+          console.log('[Voice Mode] User Text:', userText);
+          console.log('[Voice Mode] LLM Response:', llmResponse);
+          console.log('[Voice Mode] Current voiceResponseText:', voiceResponseText);
+          
+          setVoiceResponseText(llmResponse);
+          
+          console.log('[Voice Mode] ✅ setVoiceResponseText called with:', llmResponse);
         });
 
         // Set up status callback
@@ -209,8 +220,8 @@ export default function NewHomePage() {
           console.error('[Voice Mode] Failed to start WhisperLive');
         }
 
-        // Still show the voice response UI for now
-        await handleVoiceResponse();
+        // Show the voice response UI
+        setShowVoiceResponse(true);
       } else {
         // Start traditional chat mode
         // Set the initial messages
@@ -726,6 +737,7 @@ export default function NewHomePage() {
           ) : showVoiceResponse && voiceResponseText ? (
             <div className="w-full text-center">
               <TextGenerateEffect
+                key={voiceResponseText}
                 words={voiceResponseText}
                 className="text-2xl text-black font-normal leading-relaxed"
                 duration={0.8}

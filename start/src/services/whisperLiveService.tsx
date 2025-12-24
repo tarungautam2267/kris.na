@@ -34,6 +34,10 @@ export class WhisperLiveService {
   // Callbacks
   private onTranscriptionCallback: ((data: any) => void) | null = null;
   private onStatusCallback: ((status: string) => void) | null = null;
+  private onLLMResponseCallback: ((userText: string, llmResponse: string) => void) | null = null;
+  
+  // Track last LLM response to prevent duplicates
+  private lastLLMResponse: string = '';
 
   private constructor() {}
 
@@ -63,6 +67,13 @@ export class WhisperLiveService {
    */
   public onStatus(callback: (status: string) => void): void {
     this.onStatusCallback = callback;
+  }
+
+  /**
+   * Set callback for LLM responses
+   */
+  public onLLMResponse(callback: (userText: string, llmResponse: string) => void): void {
+    this.onLLMResponseCallback = callback;
   }
 
   /**
@@ -120,20 +131,21 @@ export class WhisperLiveService {
    * Handle incoming WebSocket messages
    */
   private handleWebSocketMessage(data: any): void {
-    console.log('[WhisperLive] Received message:', data);
-
+    // Debug log to see what we're receiving
+    if (data.llm_exchange) {
+      console.log('[WhisperLive] 📥 Received LLM exchange from backend:', data.llm_exchange);
+    }
+    
     // Handle config message
     if (data.type === 'config') {
       this.serverUseAudioWorklet = !!data.useAudioWorklet;
       const mode = this.serverUseAudioWorklet ? 'AudioWorklet (PCM)' : 'MediaRecorder (WebM)';
-      console.log(`[WhisperLive] Server config: ${mode}`);
       this.updateStatus(`Connected. Using ${mode}`);
       return;
     }
 
     // Handle ready_to_stop message
     if (data.type === 'ready_to_stop') {
-      console.log('[WhisperLive] Ready to stop received');
       this.waitingForStop = false;
       this.updateStatus('Finished processing audio! Ready to record again');
       
@@ -152,57 +164,43 @@ export class WhisperLiveService {
    */
   private handleTranscriptionData(data: any): void {
     const {
-      lines = [],
-      buffer_transcription = '',
-      buffer_diarization = '',
-      remaining_time_transcription = 0,
-      remaining_time_diarization = 0,
+      llm_exchange = null,
       status = 'active_transcription',
     } = data;
 
-    // Log to console as requested
-    console.log('[WhisperLive] Transcription Update:', {
-      status,
-      lines,
-      buffer_transcription,
-      buffer_diarization,
-      remaining_time_transcription,
-      remaining_time_diarization,
-    });
+    // Handle LLM exchange FIRST - before any early returns
+    if (llm_exchange && llm_exchange.user && llm_exchange.llm) {
+      console.log('[WhisperLive] ✅ Processing LLM exchange:', llm_exchange);
+      
+      const userText = llm_exchange.user;
+      const llmResponse = llm_exchange.llm;
+      
+      console.log('[WhisperLive] 🆕 LLM response received');
+      
+      // Log to console
+      console.log('\n' + '='.repeat(60));
+      console.log(`USER: ${userText}`);
+      console.log(`LLM:  ${llmResponse}`);
+      console.log('='.repeat(60) + '\n');
+      
+      // Call LLM response callback if set
+      if (this.onLLMResponseCallback) {
+        console.log('[WhisperLive] 📞 Calling LLM response callback');
+        this.onLLMResponseCallback(userText, llmResponse);
+      } else {
+        console.log('[WhisperLive] ⚠️ No LLM response callback set');
+      }
+    } else if (llm_exchange) {
+      console.log('[WhisperLive] ⚠️ Invalid LLM exchange structure:', llm_exchange);
+    }
 
     // Special handling for no audio detected
     if (status === 'no_audio_detected') {
-      console.log('[WhisperLive] No audio detected');
       this.updateStatus('No audio detected...');
       return;
     }
-
-    // Log individual lines
-    lines.forEach((line: any) => {
-      if (line.speaker === -2) {
-        console.log(`[WhisperLive] Silence detected: ${line.start} - ${line.end}`);
-      } else if (line.speaker === 0) {
-        console.log(`[WhisperLive] Processing (diarization lag: ${remaining_time_diarization}s)`);
-      } else {
-        console.log(`[WhisperLive] Speaker ${line.speaker}: "${line.text}" (${line.start} - ${line.end})`);
-        if (line.detected_language) {
-          console.log(`[WhisperLive] Detected language: ${line.detected_language}`);
-        }
-        if (line.translation) {
-          console.log(`[WhisperLive] Translation: ${line.translation}`);
-        }
-      }
-    });
-
-    // Log buffer information
-    if (buffer_transcription) {
-      console.log(`[WhisperLive] Buffer transcription: "${buffer_transcription}"`);
-    }
-    if (buffer_diarization) {
-      console.log(`[WhisperLive] Buffer diarization: "${buffer_diarization}"`);
-    }
-
-    // Call user callback if set
+    
+    // Call user callback if set (for backward compatibility)
     if (this.onTranscriptionCallback) {
       this.onTranscriptionCallback(data);
     }
@@ -213,7 +211,6 @@ export class WhisperLiveService {
    */
   public async startRecording(): Promise<boolean> {
     if (this.isRecording) {
-      console.warn('[WhisperLive] Already recording');
       return false;
     }
 
@@ -229,10 +226,8 @@ export class WhisperLiveService {
       
       this.isRecording = true;
       this.updateStatus('Recording and transcribing...');
-      console.log('[WhisperLive] Recording started');
       return true;
     } catch (error) {
-      console.error('[WhisperLive] Error starting recording:', error);
       this.updateStatus('Error starting recording');
       return false;
     }
@@ -279,10 +274,7 @@ export class WhisperLiveService {
       } else {
         this.setupMediaRecorder(stream);
       }
-
-      console.log('[WhisperLive] Audio capture started');
     } catch (error) {
-      console.error('[WhisperLive] Error capturing audio:', error);
       throw error;
     }
   }
@@ -326,10 +318,9 @@ export class WhisperLiveService {
       this.recorderWorker.onmessage = (e) => {
         if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
           this.websocket.send(e.data.buffer);
-        }
+        };
       };
 
-      // Handle worklet messages (raw audio data)
       this.workletNode.port.onmessage = (e) => {
         const data = e.data;
         const ab = data instanceof ArrayBuffer ? data : data.buffer;
@@ -341,8 +332,6 @@ export class WhisperLiveService {
           [ab]
         );
       };
-
-      console.log('[WhisperLive] AudioWorklet setup complete');
     } catch (error) {
       console.error('[WhisperLive] Error setting up AudioWorklet:', error);
       throw error;
@@ -368,16 +357,17 @@ export class WhisperLiveService {
     };
 
     this.recorder.start(this.chunkDuration);
-    console.log('[WhisperLive] MediaRecorder setup complete');
   }
 
   /**
    * Stop recording and cleanup
    */
   public async stopRecording(): Promise<void> {
-    console.log('[WhisperLive] Stopping recording...');
     this.userClosing = true;
     this.waitingForStop = true;
+    
+    // Reset last LLM response
+    this.lastLLMResponse = '';
 
     // Stop media recorder
     if (this.recorder && this.recorder.state !== 'inactive') {
@@ -417,7 +407,6 @@ export class WhisperLiveService {
 
     this.isRecording = false;
     this.updateStatus('Recording stopped');
-    console.log('[WhisperLive] Recording stopped and cleaned up');
   }
 
   /**
@@ -431,7 +420,6 @@ export class WhisperLiveService {
    * Update status and call callback
    */
   private updateStatus(status: string): void {
-    console.log(`[WhisperLive] Status: ${status}`);
     if (this.onStatusCallback) {
       this.onStatusCallback(status);
     }

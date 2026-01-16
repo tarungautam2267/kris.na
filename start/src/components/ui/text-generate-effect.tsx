@@ -48,7 +48,7 @@ export const TextGenerateEffect = ({
           return (
             <motion.span
               key={word + idx}
-              className="dark:text-white text-black"
+              className="text-white"
               initial={{ 
                 opacity: 0, 
                 filter: filter ? "blur(10px)" : "none" 
@@ -73,7 +73,7 @@ export const TextGenerateEffect = ({
   return (
     <div className={cn("", className)}>
       <div>
-        <div className="dark:text-white text-black">
+        <div className="text-white">
           {renderWords()}
         </div>
       </div>

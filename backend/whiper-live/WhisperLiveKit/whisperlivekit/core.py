@@ -168,7 +168,7 @@ class TranscriptionEngine:
             # core.py is in backend/whiper-live/WhisperLiveKit/whisperlivekit/core.py
             # we need to go up 4 levels to backend/, then down to smart-turn/
             backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-            model_path = os.path.join(backend_dir, "smart-turn", "smart-turn-v3.0.onnx")
+            model_path = os.path.join(backend_dir, "whiper-live", "WhisperLiveKit", "smart-turn-v3.0.onnx")
             
             turn_detection_params = {
                 "confidence_threshold": kwargs.get('turn_threshold', 0.7),

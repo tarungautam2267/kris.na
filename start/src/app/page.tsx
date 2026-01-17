@@ -6,14 +6,13 @@ import { TextAnimate } from "@/components/magicui/text-animate";
 import { TextGenerateEffect } from "@/components/ui/text-generate-effect";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ChatService } from "@/services/chatService";
-import { WhisperLiveService } from "@/services/whisperLiveService";
 import ModeSelectionModal from "@/components/ModeSelectionModal";
 import { Keyboard } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import SigninOverlay from "@/components/SigninOverlay";
 
 const INITIAL_MESSAGES = [
-  { id: 1, text: "Hello, baby gurl", sender: "ai" },
+  { id: 1, text: "Hello, how are you doing ?", sender: "ai" },
   { id: 2, text: "what are you?", sender: "user" },
 ];
 
@@ -51,6 +50,8 @@ export default function NewHomePage() {
 
   // Sign-in overlay state
   const [showSigninOverlay, setShowSigninOverlay] = useState(false);
+
+  const [userId, setUserId] = useState<string>("newuser");
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -149,7 +150,7 @@ export default function NewHomePage() {
       setIsAiThinking(true);
       try {
         const chatService = ChatService.getInstance();
-        const aiResponseText = await chatService.sendMessageTextOnly("what are you?");
+        const aiResponseText = await chatService.sendMessageTextOnly("what are you?", userId);
 
         setIsAiThinking(false);
 
@@ -185,31 +186,7 @@ export default function NewHomePage() {
       setIsButtonVisible(false);
 
       if (selectedMode === "voice") {
-        // Enable voice mode and start WhisperLive transcription
-        console.log('[Voice Mode] Starting WhisperLive transcription...');
-        
-        const whisperService = WhisperLiveService.getInstance();
-        
-        // Set up transcription callback
-        whisperService.onTranscription((data) => {
-          console.log('[Voice Mode] Transcription received:', data);
-          // Additional UI updates can be added here later if needed
-        });
-
-        // Set up status callback
-        whisperService.onStatus((status) => {
-          console.log('[Voice Mode] Status update:', status);
-        });
-
-        // Start recording and transcription
-        const started = await whisperService.startRecording();
-        if (started) {
-          console.log('[Voice Mode] WhisperLive started successfully');
-        } else {
-          console.error('[Voice Mode] Failed to start WhisperLive');
-        }
-
-        // Still show the voice response UI for now
+        // Enable voice mode and start voice response
         await handleVoiceResponse();
       } else {
         // Start traditional chat mode
@@ -232,7 +209,7 @@ export default function NewHomePage() {
         setIsAiThinking(true);
         try {
           const chatService = ChatService.getInstance();
-          const aiResponseText = await chatService.sendMessageTextOnly("what are you?");
+          const aiResponseText = await chatService.sendMessageTextOnly("what are you?", userId);
 
           setIsAiThinking(false);
 
@@ -280,7 +257,7 @@ export default function NewHomePage() {
       try {
         // Get AI response from ChatService
         const chatService = ChatService.getInstance();
-        const aiResponseText = await chatService.sendMessageTextOnly(currentInput);
+        const aiResponseText = await chatService.sendMessageTextOnly(currentInput, userId);
 
         setIsAiThinking(false);
 
@@ -314,7 +291,7 @@ export default function NewHomePage() {
 
     try {
       const chatService = ChatService.getInstance();
-      const response = await chatService.sendMessageForVoice("what are you?");
+      const response = await chatService.sendMessageForVoice("what are you?", userId);
       
       setVoiceResponseText(response.text);
       setIsAiThinking(false);
@@ -349,22 +326,43 @@ export default function NewHomePage() {
     }
   };
 
+
+  
+
   useEffect(() => {
     const getSession = async () => {
       const { data } = await supabase.auth.getUser();
       if (data.user) {
+        console.log(data.user.id)
         setUser(data.user);
-        
-        // Skip the mode selection modal and default to text mode
-        setShowModeModal(false);
-        setSelectedMode("text");
-        
-        // Set up the chat interface since we're skipping the modal
-        setIsVoiceMode(false);
+        setUserId(data.user.id);
+        // Only skip modal and set defaults if no mode is selected yet (initial load)
+        if (!selectedMode) {
+          setShowModeModal(false);
+          setSelectedMode("text");
+          setIsVoiceMode(false);
+        }
       }
     };
     getSession();
-  }, []);
+
+    // Listen for auth state changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setUser(session.user);
+        setUserId(session.user.id);
+        // Don't reset UI state on sign in - just update user info
+      } else {
+        setUser(null);
+        setUserId("newuser");
+      }
+    });
+
+    // Cleanup subscription on unmount
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [selectedMode]);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -397,7 +395,7 @@ export default function NewHomePage() {
       />
 
       {/* Header */}
-      <header className="fixed top-0 left-0 right-0 flex justify-between items-center px-8 py-5 z-20">
+      <header className="fixed top-0 left-0 right-0 flex justify-between items-center px-8 py-5 z-50">
         {/* Logo */}
         <div className="w-8">
           <svg viewBox="0 40 60 60" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -476,10 +474,13 @@ export default function NewHomePage() {
       </span>
       <button
         onClick={async () => {
-          const { error } = await supabase.auth.signOut();
-          if (!error) {
+          try {
+            await supabase.auth.signOut();
             setUser(null);
-            window.location.reload();
+            setUserId("newuser");
+            // Keep chat state intact - don't reset anything else
+          } catch (error) {
+            console.error("Error signing out:", error);
           }
         }}
         className="hover:opacity-80 transition-opacity"
@@ -688,7 +689,7 @@ export default function NewHomePage() {
             by="character"
             delay={0.4}
           >
-            Hello, baby gurl
+            Hello, how are you doing ?
           </TextAnimate>
         </div>
       )}
@@ -752,10 +753,10 @@ export default function NewHomePage() {
 
       {/* Chat Interface - messages only */}
       {showChatInterface && (
-        <div className={`fixed inset-0 flex flex-col z-25 transition-opacity duration-500 ${chatVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
+        <div className={`fixed inset-0 flex flex-col z-10 transition-opacity duration-500 ${chatVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
           {/* Chat Messages Container */}
           <div
-            className="overflow-y-auto px-8 pointer-events-auto scrollbar-hide"
+            className="overflow-y-auto px-8 scrollbar-hide"
             style={{
               position: 'fixed',
               top: '110px', // Start below header

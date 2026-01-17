@@ -1,7 +1,0 @@
-<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="200" height="200" rx="10" fill="#4CAF50"/>
-  <circle cx="100" cy="80" r="30" fill="#FFFFFF"/>
-  <circle cx="70" cy="120" r="20" fill="#FFFFFF"/>
-  <circle cx="130" cy="120" r="20" fill="#FFFFFF"/>
-  <text x="100" y="170" font-family="Arial" font-size="16" fill="white" text-anchor="middle">Microbiome Test Kit</text>
-</svg> 

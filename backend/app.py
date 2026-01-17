@@ -10,7 +10,9 @@ import requests
 import os
 from pathlib import Path
 import re
+from redis_management import get_or_create_session, get_session_data, append_session_item,start_expiration_worker
 
+start_expiration_worker()
 # Read preamble from the text file
 def get_preamble():
     with open("therapist_preamble.txt", "r") as file:
@@ -59,7 +61,7 @@ def process_response_text(text: str) -> str:
     2. Remove any remaining quotes carefully
     3. Clean up any extra whitespace
     """
-    logger.info(f"Original text: {repr(text)}")
+    # logger.info(f"Original text: {repr(text)}")
     
     # Remove content between <think> tags
     text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
@@ -90,7 +92,24 @@ async def fetch_data(
         # Handle text input
         if file is None:
             body = await request.json()
+            # print("body: ", body)
             user_input = body.get("data", None)
+            user_id = body.get("user_id")
+            print(user_id,"this is the user id")
+
+            user_id, session_id = get_or_create_session(user_id)
+            print(session_id,"this is sessions id")
+            history = get_session_data(session_id)
+            print(history,"this is history")
+            messages = [
+                {"role": "system", "content": get_preamble()},
+                {"role": "system", "content": "You must always respond in English, regardless of the input language."},
+            ]
+            # If history contains message dicts, extend messages with them
+            if isinstance(history, list) and history:
+                messages.extend(history)
+            # finally add current user message
+            messages.append({"role": "user", "content": user_input})
             include_audio = body.get("include_audio", False)  # Default to False to prevent unnecessary audio generation
             if user_input:
                 logger.info(f"Received text input. Audio requested: {include_audio}")
@@ -98,13 +117,18 @@ async def fetch_data(
                 raise HTTPException(
                     status_code=400, detail="No text input found in the request."
                 )
-        
+            
         # Handle audio input
         elif file:
             logger.info("Received audio input. Processing with Whisper...")
             file_content = await file.read()
             input_format = file.filename.split(".")[-1].lower()
             user_input = transcribe_audio(file_content, input_format)
+            messages = [
+            {"role": "system", "content": get_preamble()},
+            {"role": "system", "content": "You must always respond in English, regardless of the input language."},
+            ]
+            messages.append({"role": "user", "content": user_input})
             include_audio = True  # Always include audio for voice input requests
 
         else:
@@ -117,11 +141,7 @@ async def fetch_data(
         payload = {
             # "model": "deepseek-r1:8b",
             "model": "llama3.2",
-            "messages": [
-                {"role": "system", "content": get_preamble()},
-                {"role": "system", "content": "You must always respond in English, regardless of the input language."},
-                {"role": "user", "content": user_input}
-            ],
+            "messages": messages,
             "stream": False,
             "options": {
                 "temperature": 0.7,
@@ -135,12 +155,19 @@ async def fetch_data(
         
         # Get and process the response text from Llama
         llama_response = response.json()
+        print("llama_response: ", llama_response['message'])
         raw_response_text = llama_response.get("message", {}).get("content", "")
         processed_text = process_response_text(raw_response_text)
         
         # Update the response with processed text
         llama_response["message"]["content"] = processed_text
         
+        try:
+            append_session_item(session_id, {"role": "user", "content": user_input})
+            append_session_item(session_id, {"role": "assistant", "content": processed_text})
+        except Exception as e:
+            logger.warning(f"Failed to append to session history: {e}")
+
         # Prepare response
         api_response = {
             "text_response": llama_response,
@@ -158,6 +185,10 @@ async def fetch_data(
                     "session_id": audio_info["session_id"],
                     "audio_url": f"/audio/{audio_info['chunk_path']}"
                 }
+                try:
+                    append_session_item(session_id, {"role": "assistant", "audio_url": api_response["audio_info"]["audio_url"]})
+                except Exception:
+                    pass
         else:
             logger.info("Audio not requested, skipping audio generation.")
         

@@ -36,6 +36,10 @@ export class WhisperLiveService {
   private onStatusCallback: ((status: string) => void) | null = null;
   private onLLMResponseCallback: ((userText: string, llmResponse: string) => void) | null = null;
   
+  // Session management
+  private userId: string | null = null;
+  private sessionId: string | null = null;
+  
   // Track last LLM response to prevent duplicates
   private lastLLMResponse: string = '';
 
@@ -46,6 +50,20 @@ export class WhisperLiveService {
       WhisperLiveService.instance = new WhisperLiveService();
     }
     return WhisperLiveService.instance;
+  }
+
+  /**
+   * Set the user ID for session management
+   */
+  public setUserId(userId: string): void {
+    this.userId = userId;
+  }
+
+  /**
+   * Get the current session ID
+   */
+  public getSessionId(): string | null {
+    return this.sessionId;
   }
 
   /**
@@ -93,6 +111,14 @@ export class WhisperLiveService {
       this.websocket.onopen = () => {
         console.log('[WhisperLive] WebSocket connected');
         this.updateStatus('Connected to server');
+        
+        // Send user_id to server for session management
+        if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+          const userId = this.userId || 'newuser';
+          console.log(`[WhisperLive] Sending user_id: ${userId}`);
+          this.websocket.send(JSON.stringify({ user_id: userId }));
+        }
+        
         resolve();
       };
 
@@ -134,6 +160,14 @@ export class WhisperLiveService {
     // Debug log to see what we're receiving
     if (data.llm_exchange) {
       console.log('[WhisperLive] 📥 Received LLM exchange from backend:', data.llm_exchange);
+    }
+    
+    // Handle session info message
+    if (data.type === 'session_info') {
+      this.userId = data.user_id;
+      this.sessionId = data.session_id;
+      console.log(`[WhisperLive] Session info received: user_id=${this.userId}, session_id=${this.sessionId}`);
+      return;
     }
     
     // Handle config message

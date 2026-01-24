@@ -49,6 +49,10 @@ class AudioProcessor:
     def __init__(self, **kwargs):
         """Initialize the audio processor with configuration, models, and state."""
         
+        # Extract session-related parameters
+        self.session_id = kwargs.pop('session_id', None)
+        self.conversation_history = kwargs.pop('conversation_history', [])
+        
         if 'transcription_engine' in kwargs and isinstance(kwargs['transcription_engine'], TranscriptionEngine):
             models = kwargs['transcription_engine']
         else:
@@ -162,6 +166,10 @@ class AudioProcessor:
                 temperature=getattr(self.args, 'llm_temperature', 0.7),
                 max_tokens=getattr(self.args, 'llm_max_tokens', 500)
             )
+            # Initialize with conversation history from Redis
+            if self.conversation_history:
+                logger.info(f"Initializing LLM client with {len(self.conversation_history)} messages from session history")
+                self.llm_client.conversation_history = self.conversation_history.copy()
             logger.info(f"DEBUG: LLM client initialized successfully: {self.llm_client}")
         else:
             logger.info(f"DEBUG: LLM client NOT initialized (turn_detector={self.turn_detector is not None}, llm_enabled={llm_enabled})")
@@ -722,6 +730,16 @@ class AudioProcessor:
                                 "user": current_transcription,
                                 "llm": llm_response
                             }
+                            
+                            # Save to Redis session if session_id is available
+                            if self.session_id:
+                                from whisperlivekit.redis_management import append_session_item
+                                try:
+                                    append_session_item(self.session_id, {"role": "user", "content": current_transcription})
+                                    append_session_item(self.session_id, {"role": "assistant", "content": llm_response})
+                                    logger.info(f"Saved conversation to Redis session: {self.session_id}")
+                                except Exception as e:
+                                    logger.warning(f"Failed to save to Redis: {e}")
                             
                             # Clear transcription buffer after successful LLM call
                             async with self.lock:

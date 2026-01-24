@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from whisperlivekit import TranscriptionEngine, AudioProcessor, get_inline_ui_html, parse_args
+from whisperlivekit.redis_management import get_or_create_session, get_session_data, append_session_item, start_expiration_worker
+from whisperlivekit.llm_client import LLMClient
 import asyncio
 import logging
 
@@ -23,6 +25,8 @@ logger.info(f"DEBUG ARGS: llm_model={getattr(args, 'llm_model', 'NOT SET')}")
 @asynccontextmanager
 async def lifespan(app: FastAPI):    
     global transcription_engine
+    # Start the expiration worker for Redis session management
+    start_expiration_worker()
     transcription_engine = TranscriptionEngine(
         **vars(args),
     )
@@ -59,11 +63,42 @@ async def handle_websocket_results(websocket, results_generator):
 @app.websocket("/asr")
 async def websocket_endpoint(websocket: WebSocket):
     global transcription_engine
-    audio_processor = AudioProcessor(
-        transcription_engine=transcription_engine,
-    )
+    
     await websocket.accept()
     logger.info("WebSocket connection opened.")
+    
+    # Receive initial config message with user_id
+    try:
+        config_message = await websocket.receive_json()
+        user_id = config_message.get("user_id", "newuser")
+        logger.info(f"Received user_id: {user_id}")
+    except Exception as e:
+        logger.warning(f"Failed to receive user_id, using default: {e}")
+        user_id = "newuser"
+    
+    # Get or create session for this user
+    user_id, session_id = get_or_create_session(user_id)
+    logger.info(f"Session created/retrieved: user_id={user_id}, session_id={session_id}")
+    
+    # Send session info back to client
+    try:
+        await websocket.send_json({
+            "type": "session_info",
+            "user_id": user_id,
+            "session_id": session_id
+        })
+    except Exception as e:
+        logger.warning(f"Failed to send session info to client: {e}")
+    
+    # Get conversation history from Redis
+    conversation_history = get_session_data(session_id)
+    logger.info(f"Loaded conversation history with {len(conversation_history)} messages")
+    
+    audio_processor = AudioProcessor(
+        transcription_engine=transcription_engine,
+        session_id=session_id,
+        conversation_history=conversation_history,
+    )
 
     try:
         await websocket.send_json({"type": "config", "useAudioWorklet": bool(args.pcm_input)})
@@ -99,6 +134,72 @@ async def websocket_endpoint(websocket: WebSocket):
             
         await audio_processor.cleanup()
         logger.info("WebSocket endpoint cleaned up successfully.")
+
+
+@app.post("/fetch-data")
+async def fetch_data(request: Request):
+    """REST endpoint for text-only chat (compatible with ChatService)"""
+    try:
+        body = await request.json()
+        user_input = body.get("data")
+        user_id = body.get("user_id", "newuser")
+        
+        if not user_input:
+            return {"error": "No text input provided"}, 400
+        
+        logger.info(f"Text chat request from user_id={user_id}: {user_input}")
+        
+        # Get or create session
+        user_id, session_id = get_or_create_session(user_id)
+        conversation_history = get_session_data(session_id)
+        
+        # Initialize LLM client
+        llm_provider = getattr(args, 'llm_provider', 'ollama')
+        llm_model = getattr(args, 'llm_model', 'llama3.2')
+        
+        llm_client = LLMClient(
+            provider=llm_provider,
+            model=llm_model,
+            api_key=getattr(args, 'llm_api_key', None),
+            temperature=getattr(args, 'llm_temperature', 0.7),
+            max_tokens=getattr(args, 'llm_max_tokens', 500)
+        )
+        
+        # Load conversation history
+        if conversation_history:
+            llm_client.conversation_history = conversation_history.copy()
+        
+        # Get LLM response
+        llm_response = await llm_client.chat(user_input)
+        
+        # Save to Redis
+        try:
+            append_session_item(session_id, {"role": "user", "content": user_input})
+            append_session_item(session_id, {"role": "assistant", "content": llm_response})
+        except Exception as e:
+            logger.warning(f"Failed to save to Redis: {e}")
+        
+        # Return response in ChatService-compatible format
+        return {
+            "text_response": {
+                "message": {
+                    "content": llm_response
+                }
+            },
+            "audio_info": None
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in text chat endpoint: {e}", exc_info=True)
+        return {
+            "text_response": {
+                "message": {
+                    "content": "I'm sorry, I'm having trouble responding right now. Please try again."
+                }
+            },
+            "audio_info": None
+        }
+
 
 def main():
     """Entry point for the CLI command."""

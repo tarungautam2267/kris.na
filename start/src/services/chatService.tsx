@@ -59,7 +59,7 @@ export class ChatService {
   }
 
   // Unified method to send message with optional audio generation
-  async sendMessage(message: string, includeAudio: boolean = false): Promise<{ text: string; audioUrl?: string }> {
+  async sendMessage(message: string, id: string = "newuser", includeAudio: boolean = false): Promise<{ text: string; audioUrl?: string }> {
     try {
       const response = await fetch(`${this.baseUrl}/fetch-data`, {
         method: "POST",
@@ -68,6 +68,7 @@ export class ChatService {
         },
         body: JSON.stringify({
           data: message,
+          user_id: id,
           include_audio: includeAudio, // New parameter to control audio generation
         }),
       });
@@ -108,14 +109,14 @@ export class ChatService {
   }
 
   // Legacy method for backward compatibility (text-only)
-  async sendMessageTextOnly(message: string): Promise<string> {
-    const result = await this.sendMessage(message, false);
+  async sendMessageTextOnly(message: string, id: string = "newuser"): Promise<string> {
+    const result = await this.sendMessage(message, id, false);
     return result.text;
   }
 
   // Legacy method for backward compatibility (voice with audio)
-  async sendMessageForVoice(message: string): Promise<{ text: string; audioUrl?: string }> {
-    return this.sendMessage(message, true);
+  async sendMessageForVoice(message: string, id: string = "newuser"): Promise<{ text: string; audioUrl?: string }> {
+    return this.sendMessage(message, id, true);
   }
 
   async sendAudioMessage(audioBlob: Blob): Promise<string> {

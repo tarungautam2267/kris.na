@@ -23,12 +23,12 @@ import { ChatInputDock } from "@/components/ChatInputDock";
 const Lottie = dynamic(() => import("lottie-react").then(mod => mod.default), { ssr: false });
 
 const INITIAL_MESSAGES = [
-  { id: 1, text: "Hello, baby gurl", sender: "ai" },
+  { id: 1, text: "Hello, how are you doing ?", sender: "ai" },
   { id: 2, text: "what are you?", sender: "user" },
 ];
 
 export default function NewHomePage() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [isSecondaryTextVisible, setIsSecondaryTextVisible] = useState(false);
@@ -52,11 +52,12 @@ export default function NewHomePage() {
 
   // Lottie animation control
   const lottieRef = useRef<any>(null);
-
+  const [userId, setUserId] = useState<string>("newuser");
   // Loading states
   const [isAiThinking, setIsAiThinking] = useState(false);
 
   // Mode selection states
+  const [showModeModal, setShowModeModal] = useState(false);
   const [selectedMode, setSelectedMode] = useState<"voice" | "text">("voice");
   const [showTextModeButton, setShowTextModeButton] = useState(false);
 
@@ -166,6 +167,10 @@ export default function NewHomePage() {
         
         const whisperService = WhisperLiveService.getInstance();
         
+        // Set user ID for session management
+        whisperService.setUserId(userId);
+        console.log('[Voice Mode] Set user ID:', userId);
+        
         // Set up LLM response callback - update UI when LLM responds
         whisperService.onLLMResponse((userText, llmResponse) => {
           console.log('[Voice Mode] 🎯 LLM Response Callback Triggered!');
@@ -214,7 +219,7 @@ export default function NewHomePage() {
         setIsAiThinking(true);
         try {
           const chatService = ChatService.getInstance();
-          const aiResponseText = await chatService.sendMessageTextOnly("what are you?");
+          const aiResponseText = await chatService.sendMessageTextOnly("what are you?", userId);
 
           setIsAiThinking(false);
 
@@ -262,7 +267,7 @@ export default function NewHomePage() {
       try {
         // Get AI response from ChatService
         const chatService = ChatService.getInstance();
-        const aiResponseText = await chatService.sendMessageTextOnly(currentInput);
+        const aiResponseText = await chatService.sendMessageTextOnly(currentInput, userId);
 
         setIsAiThinking(false);
 
@@ -335,23 +340,44 @@ export default function NewHomePage() {
     const getSession = async () => {
       const { data } = await supabase.auth.getUser();
       if (data.user) {
-        setUser(data.user);
-        
-        // Skip the mode selection modal and default to text mode
-        setShowModeModal(false);
-        setSelectedMode("text");
-        
-        // Set up the chat interface since we're skipping the modal
-        setIsVoiceMode(false);
+        console.log(data.user.id);
+        setUserId(data.user.id);
+        setUser(data.user); // <-- Fix: set user state
+        // Only skip modal and set defaults if no mode is selected yet (initial load)
+        if (!selectedMode) {
+          setShowModeModal(false);
+          setSelectedMode("text");
+          setIsVoiceMode(false);
+        }
+      } else {
+        setUserId("newuser");
+        setUser(null);
+        // Do NOT set mode/modal for unauthenticated users
       }
     };
     getSession();
-  }, []);
+  // Listen for auth state changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setUser(session.user);
+        setUserId(session.user.id);
+        // Don't reset UI state on sign in - just update user info
+      } else {
+        setUser(null);
+        setUserId("newuser");
+      }
+    });
+
+    // Cleanup subscription on unmount
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [selectedMode]);
+
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     try {
-
       const newWindow = window.open("", "_blank", "width=600,height=600");
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -361,7 +387,9 @@ export default function NewHomePage() {
       });
       if (error) {
         console.error("Error signing in with Google:", error);
-        newWindow.close();
+        if (newWindow) {
+          newWindow.close();
+        }
       }
     } catch (error) {
       console.error("Unexpected error during Google sign-in:", error);
@@ -414,23 +442,34 @@ export default function NewHomePage() {
   ];
 
   // Handle chat input submit
-  const handleChatInputSubmit = () => {
+  const handleChatInputSubmit = async () => {
     if (!chatInputValue.trim()) return;
     
     // Add user message
-    setChatMessages(prev => [...prev, { role: 'user', content: chatInputValue }]);
+    const userInput = chatInputValue;
+    setChatMessages(prev => [...prev, { role: 'user', content: userInput }]);
     
     // Clear input
     setChatInputValue('');
     
-    // TODO: Send to AI and get response
-    // Simulate AI response for now
-    setTimeout(() => {
+    try {
+      // Get AI response from ChatService
+      const chatService = ChatService.getInstance();
+      const aiResponseText = await chatService.sendMessageTextOnly(userInput, userId);
+      
+      // Add AI response
       setChatMessages(prev => [...prev, { 
         role: 'assistant', 
-        content: 'Contrary to popular belief, Lorem Ipsum is not simply random text. It has roots in a piece of classical Latin literature from 45 BC, making it over 2000 years old. Richard McClintock, a Latin professor at Hampden-Sydney College in Virginia, looked up one of the more obscure Latin words, consectetur, from a Lorem Ipsum passage, and going through the cites of the word in classical literature, discovered the undoubtable source. Lorem Ipsum comes from sections 1.10.32 and 1.10.33 of "de Finibus Bonorum et Malorum" (The Extremes of Good and Evil) by Cicero, written in 45 BC. This book is a treatise on the theory of ethics, very popular during the Renaissance. The first line of Lorem Ipsum, "Lorem ipsum dolor sit amet..", comes from a line in section 1.10.32.' 
+        content: aiResponseText 
       }]);
-    }, 1000);
+    } catch (error) {
+      console.error("Failed to get AI response:", error);
+      // Add fallback response on error
+      setChatMessages(prev => [...prev, { 
+        role: 'assistant', 
+        content: "I'm sorry, I'm having trouble responding right now. Please try again." 
+      }]);
+    }
   };
 
   const handleDockAppClick = (appId: string) => {
@@ -639,8 +678,35 @@ export default function NewHomePage() {
 
         {/* Buttons - aligned with logo */}
         <div className="ml-auto flex items-center gap-3">
-          {/* Sign In Button */}
-          {!user && (
+          {/* Auth Section */}
+          {user ? (
+            <div className="flex items-center gap-4 px-6 py-2.5 rounded-full text-white font-medium text-sm"
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.15)',
+                backdropFilter: 'blur(20px)',
+                WebkitBackdropFilter: 'blur(20px)',
+                border: '1px solid rgba(255, 255, 255, 0.25)',
+              }}
+            >
+              <span className="text-sm font-medium text-white">
+                Welcome, {user.user_metadata?.full_name || user.email}
+              </span>
+              <button
+                onClick={async () => {
+                  try {
+                    await supabase.auth.signOut();
+                    setUser(null);
+                    setUserId("newuser");
+                  } catch (error) {
+                    console.error("Error signing out:", error);
+                  }
+                }}
+                className="hover:opacity-80 transition-opacity"
+              >
+                Logout
+              </button>
+            </div>
+          ) : (
             <button
               onClick={() => setShowSigninOverlay(true)}
               className="relative px-6 py-2.5 rounded-full text-white font-medium text-sm transition-all group"

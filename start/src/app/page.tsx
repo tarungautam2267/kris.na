@@ -19,6 +19,7 @@ import ChatInterface from "@/components/ChatInterface";
 import { SplitDockLayout } from "@/components/SplitDockLayout";
 import { ChatInputDock } from "@/components/ChatInputDock";
 import Pricing from "@/components/Pricing";
+import Footer from "@/components/Footer";
 
 // Dynamically import Lottie with SSR disabled
 const Lottie = dynamic(() => import("lottie-react").then(mod => mod.default), { ssr: false });
@@ -1159,10 +1160,13 @@ export default function NewHomePage() {
         </section>
 
         {/* Additional Features Section from card.tsx */}
-        <FeaturesSection />
+        {/* <FeaturesSection /> */}
 
         {/* Pricing Section */}
         <Pricing />
+
+        {/* Footer */}
+        <Footer />
       </main>
     </VideoBackground>
   );

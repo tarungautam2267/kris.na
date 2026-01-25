@@ -85,7 +85,7 @@ def get_or_create_session(user_id: Optional[str] = None):
 
     # 3) Create new session id and user id if needed
     session_id = secrets.token_urlsafe(32)
-    if not user_id or user_id == "newuser":
+    if not user_id or user_id != "newuser":
         user_id = f"{uuid.uuid4()}-{secrets.token_hex(16)}"
 
     # 4) Store mappings and initial data (if any)

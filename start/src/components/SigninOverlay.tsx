@@ -108,20 +108,83 @@ export default function SigninOverlay({ onClose: propOnClose }) {
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      // Define popup window dimensions and position
+      const width = 500;
+      const height = 600;
+      const left = window.screenX + (window.outerWidth - width) / 2;
+      const top = window.screenY + (window.outerHeight - height) / 2;
+      
+      // Open popup window with specific position
+      const popup = window.open(
+        '', 
+        'Google Sign In', 
+        `width=${width},height=${height},left=${left},top=${top},toolbar=no,location=no,status=no,menubar=no,scrollbars=yes,resizable=yes`
+      );
+      
+      if (!popup) {
+        setError('Popup blocked. Please allow popups for this site.');
+        setIsLoading(false);
+        return;
+      }
+      
+      // Set up message listener for auth callback
+      const messageListener = (event: MessageEvent) => {
+        // Verify origin for security
+        if (event.origin !== window.location.origin) return;
+        
+        if (event.data.type === 'auth-success') {
+          console.log('Authentication successful:', event.data.user);
+          setIsLoading(false);
+          handleClose();
+          // Remove listener
+          window.removeEventListener('message', messageListener);
+        } else if (event.data.type === 'auth-error') {
+          console.error('Authentication error:', event.data.error);
+          setError(event.data.error || 'Authentication failed');
+          setIsLoading(false);
+          // Remove listener
+          window.removeEventListener('message', messageListener);
+        }
+      };
+      
+      window.addEventListener('message', messageListener);
+      
+      // Start OAuth flow
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: window.location.origin,
+          redirectTo: `${window.location.origin}/auth-callback`,
+          skipBrowserRedirect: true, // Prevent main window redirect
         },
       });
       
       if (error) {
         setError(error.message);
+        if (popup) {
+          popup.close();
+        }
+        window.removeEventListener('message', messageListener);
+        setIsLoading(false);
+        return;
       }
+      
+      // Redirect the popup to OAuth URL
+      if (data?.url && popup) {
+        popup.location.href = data.url;
+      }
+      
+      // Set up popup close detection
+      const popupCheckInterval = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(popupCheckInterval);
+          window.removeEventListener('message', messageListener);
+          setIsLoading(false);
+        }
+      }, 500);
+      
     } catch (err) {
       setError("An unexpected error occurred with Google sign-in.");
       console.error(err);
-    } finally {
       setIsLoading(false);
     }
   };

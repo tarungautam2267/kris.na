@@ -20,7 +20,7 @@ const slogans = [
   "It's not an answer.<br>It's a space."
 ];
 
-export default function SigninOverlay({ onClose: propOnClose }) {
+export default function SigninOverlay({ onClose: propOnClose, mandatory = false, customMessage = null }) {
   const [isOpen, setIsOpen] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -29,7 +29,12 @@ export default function SigninOverlay({ onClose: propOnClose }) {
   const [isSignUp, setIsSignUp] = useState(false);
 
   // Handle closing with animation
-  const handleClose = () => {
+  const handleClose = (force = false) => {
+    // Don't allow closing if mandatory (unless forced, e.g., after auth success)
+    if (mandatory && !force) {
+      return;
+    }
+    
     setIsOpen(false);
     // Delay actual close callback until after animation completes
     setTimeout(() => {
@@ -62,7 +67,7 @@ export default function SigninOverlay({ onClose: propOnClose }) {
       if (error) {
         setError(error.message);
       } else {
-        handleClose();
+        handleClose(true); // Force close
       }
     } catch (err) {
       setError("An unexpected error occurred. Please try again.");
@@ -115,7 +120,7 @@ export default function SigninOverlay({ onClose: propOnClose }) {
       const top = window.screenY + (window.outerHeight - height) / 2;
       
       // Open popup window with specific position
-      const popup = window.open(
+      let popup: Window | null = window.open(
         '', 
         'Google Sign In', 
         `width=${width},height=${height},left=${left},top=${top},toolbar=no,location=no,status=no,menubar=no,scrollbars=yes,resizable=yes`
@@ -135,13 +140,25 @@ export default function SigninOverlay({ onClose: propOnClose }) {
         if (event.data.type === 'auth-success') {
           console.log('Authentication successful:', event.data.user);
           setIsLoading(false);
-          handleClose();
+          handleClose(true); // Force close even if mandatory
+          // Close the popup window after a small delay to ensure postMessage completes
+          setTimeout(() => {
+            if (popup && !popup.closed) {
+              popup.close();
+            }
+          }, 100);
           // Remove listener
           window.removeEventListener('message', messageListener);
         } else if (event.data.type === 'auth-error') {
           console.error('Authentication error:', event.data.error);
           setError(event.data.error || 'Authentication failed');
           setIsLoading(false);
+          // Close the popup window on error too
+          setTimeout(() => {
+            if (popup && !popup.closed) {
+              popup.close();
+            }
+          }, 100);
           // Remove listener
           window.removeEventListener('message', messageListener);
         }
@@ -213,7 +230,7 @@ export default function SigninOverlay({ onClose: propOnClose }) {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.3 }}
-          onClick={handleClose}
+          onClick={mandatory ? undefined : handleClose}
         >
           <motion.div 
             className="w-full max-w-4xl flex rounded-3xl overflow-hidden"
@@ -232,10 +249,16 @@ export default function SigninOverlay({ onClose: propOnClose }) {
               
               {/* Content - left-aligned morphing text over the wavy background */}
               <div className="relative z-10 h-full flex items-center">
-                <MorphingText 
-                  texts={slogans}
-                  className="text-lg md:text-xl font-medium leading-tight tracking-tight text-white h-auto w-full"
-                />
+                {customMessage ? (
+                  <div className="text-lg md:text-xl font-medium leading-tight tracking-tight text-white">
+                    {customMessage}
+                  </div>
+                ) : (
+                  <MorphingText 
+                    texts={slogans}
+                    className="text-lg md:text-xl font-medium leading-tight tracking-tight text-white h-auto w-full"
+                  />
+                )}
               </div>
             </div>
             

@@ -100,6 +100,11 @@ export default function NewHomePage() {
   // Loading states
   const [isAiThinking, setIsAiThinking] = useState(false);
 
+  // Anonymous user sign-in prompt tracking
+  const [hasShownSigninPrompt, setHasShownSigninPrompt] = useState(false);
+  const [firstMessageTimestamp, setFirstMessageTimestamp] = useState<number | null>(null);
+  const signinPromptTimerRef = useRef<NodeJS.Timeout | null>(null);
+
   // Mode selection states
   const [showModeModal, setShowModeModal] = useState(false);
   const [selectedMode, setSelectedMode] = useState<"voice" | "text">("voice");
@@ -107,6 +112,7 @@ export default function NewHomePage() {
 
   // Sign-in overlay state
   const [showSigninOverlay, setShowSigninOverlay] = useState(false);
+  const [isSigninMandatory, setIsSigninMandatory] = useState(false);
 
   // Company dropdown state
   const [showCompanyDropdown, setShowCompanyDropdown] = useState(false);
@@ -314,6 +320,21 @@ export default function NewHomePage() {
       const currentInput = inputValue;
       setInputValue("");
 
+      // Track first message for anonymous users
+      if (userId === "newuser" && !firstMessageTimestamp && !hasShownSigninPrompt) {
+        const timestamp = Date.now();
+        setFirstMessageTimestamp(timestamp);
+        console.log('[SigninPrompt] First message from anonymous user, starting 20s timer');
+        
+        // Set timer to show sign-in prompt after 20 seconds
+        signinPromptTimerRef.current = setTimeout(() => {
+          console.log('[SigninPrompt] 20 seconds elapsed, showing mandatory sign-in prompt');
+          setIsSigninMandatory(true);
+          setShowSigninOverlay(true);
+          setHasShownSigninPrompt(true);
+        }, 20000); // 20 seconds
+      }
+
       // Show thinking indicator
       setIsAiThinking(true);
 
@@ -422,6 +443,11 @@ export default function NewHomePage() {
         setUserId(session.user.id);
         // Clear anonymous history when user authenticates
         clearAnonymousHistory();
+        // Clear sign-in prompt timer when user authenticates
+        if (signinPromptTimerRef.current) {
+          clearTimeout(signinPromptTimerRef.current);
+          signinPromptTimerRef.current = null;
+        }
         // Don't reset UI state on sign in - just update user info
       } else {
         setUser(null);
@@ -429,9 +455,12 @@ export default function NewHomePage() {
       }
     });
 
-    // Cleanup subscription on unmount
+    // Cleanup subscription and timer on unmount
     return () => {
       subscription.unsubscribe();
+      if (signinPromptTimerRef.current) {
+        clearTimeout(signinPromptTimerRef.current);
+      }
     };
   }, [selectedMode]);
 
@@ -446,7 +475,7 @@ export default function NewHomePage() {
       const top = window.screenY + (window.outerHeight - height) / 2;
       
       // Open popup window with specific position
-      const popup = window.open(
+      let popup: Window | null = window.open(
         '', 
         'Google Sign In', 
         `width=${width},height=${height},left=${left},top=${top},toolbar=no,location=no,status=no,menubar=no,scrollbars=yes,resizable=yes`
@@ -465,12 +494,26 @@ export default function NewHomePage() {
           console.log('Authentication successful:', event.data.user);
           setUser(event.data.user);
           setUserId(event.data.user.id);
+          setShowSigninOverlay(false);
+          setIsSigninMandatory(false);
           setIsLoading(false);
+          // Close the popup window after a small delay to ensure postMessage completes
+          setTimeout(() => {
+            if (popup && !popup.closed) {
+              popup.close();
+            }
+          }, 100);
           // Remove listener
           window.removeEventListener('message', messageListener);
         } else if (event.data.type === 'auth-error') {
           console.error('Authentication error:', event.data.error);
           setIsLoading(false);
+          // Close the popup window on error too
+          setTimeout(() => {
+            if (popup && !popup.closed) {
+              popup.close();
+            }
+          }, 100);
           // Remove listener
           window.removeEventListener('message', messageListener);
         }
@@ -570,6 +613,21 @@ export default function NewHomePage() {
     
     // Clear input
     setChatInputValue('');
+    
+    // Track first message for anonymous users
+    if (userId === "newuser" && !firstMessageTimestamp && !hasShownSigninPrompt) {
+      const timestamp = Date.now();
+      setFirstMessageTimestamp(timestamp);
+      console.log('[SigninPrompt] First message from anonymous user (dock chat), starting 20s timer');
+      
+      // Set timer to show sign-in prompt after 20 seconds
+      signinPromptTimerRef.current = setTimeout(() => {
+        console.log('[SigninPrompt] 20 seconds elapsed, showing mandatory sign-in prompt');
+        setIsSigninMandatory(true);
+        setShowSigninOverlay(true);
+        setHasShownSigninPrompt(true);
+      }, 20000); // 20 seconds
+    }
     
     try {
       // Get AI response from ChatService
@@ -879,6 +937,15 @@ export default function NewHomePage() {
                     await supabase.auth.signOut();
                     setUser(null);
                     setUserId("newuser");
+                    // Reset timer state so it can activate again
+                    setFirstMessageTimestamp(null);
+                    setHasShownSigninPrompt(false);
+                    setIsSigninMandatory(false);
+                    // Clear any existing timer
+                    if (signinPromptTimerRef.current) {
+                      clearTimeout(signinPromptTimerRef.current);
+                      signinPromptTimerRef.current = null;
+                    }
                   } catch (error) {
                     console.error("Error signing out:", error);
                   }
@@ -1076,7 +1143,19 @@ export default function NewHomePage() {
 
         {/* Signin Overlay */}
         {showSigninOverlay && (
-          <SigninOverlay onClose={() => setShowSigninOverlay(false)} />
+          <SigninOverlay 
+            onClose={() => {
+              setShowSigninOverlay(false);
+              setIsSigninMandatory(false);
+            }}
+            mandatory={isSigninMandatory}
+            customMessage={isSigninMandatory ? (
+              <>
+                <span className="text-2xl font-bold block mb-4">Ready to continue?</span>
+                <span className="text-lg block">Sign in to keep the conversation going and save your chat history.</span>
+              </>
+            ) : null}
+          />
         )}
 
         {/* First Screen Container */}

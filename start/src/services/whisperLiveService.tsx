@@ -112,11 +112,28 @@ export class WhisperLiveService {
         console.log('[WhisperLive] WebSocket connected');
         this.updateStatus('Connected to server');
         
-        // Send user_id to server for session management
+        // Load conversation history from localStorage for anonymous users
+        let conversationHistory: Array<{role: string, content: string}> = [];
+        if (this.userId === 'newuser' && typeof window !== 'undefined') {
+          try {
+            const stored = localStorage.getItem('krisna_anonymous_history');
+            if (stored) {
+              conversationHistory = JSON.parse(stored);
+              console.log('[WhisperLive] Loaded history from localStorage:', conversationHistory.length, 'messages');
+            }
+          } catch (e) {
+            console.error('[WhisperLive] Failed to load history from localStorage:', e);
+          }
+        }
+        
+        // Send user_id and conversation history to server for session management
         if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
           const userId = this.userId || 'newuser';
-          console.log(`[WhisperLive] Sending user_id: ${userId}`);
-          this.websocket.send(JSON.stringify({ user_id: userId }));
+          console.log(`[WhisperLive] Sending user_id: ${userId} with ${conversationHistory.length} history messages`);
+          this.websocket.send(JSON.stringify({ 
+            user_id: userId,
+            conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined
+          }));
         }
         
         resolve();
@@ -216,6 +233,23 @@ export class WhisperLiveService {
       console.log(`USER: ${userText}`);
       console.log(`LLM:  ${llmResponse}`);
       console.log('='.repeat(60) + '\n');
+      
+      // Save to localStorage for anonymous users
+      if (this.userId === 'newuser' && typeof window !== 'undefined') {
+        try {
+          let conversationHistory: Array<{role: string, content: string}> = [];
+          const stored = localStorage.getItem('krisna_anonymous_history');
+          if (stored) {
+            conversationHistory = JSON.parse(stored);
+          }
+          conversationHistory.push({ role: "user", content: userText });
+          conversationHistory.push({ role: "assistant", content: llmResponse });
+          localStorage.setItem('krisna_anonymous_history', JSON.stringify(conversationHistory));
+          console.log('[WhisperLive] Saved conversation to localStorage');
+        } catch (e) {
+          console.error('[WhisperLive] Failed to save to localStorage:', e);
+        }
+      }
       
       // Call LLM response callback if set
       if (this.onLLMResponseCallback) {

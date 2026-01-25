@@ -29,6 +29,47 @@ const INITIAL_MESSAGES = [
   { id: 2, text: "what are you?", sender: "user" },
 ];
 
+// Local storage helpers for anonymous user history
+const ANONYMOUS_HISTORY_KEY = "krisna_anonymous_history";
+
+const saveAnonymousHistory = (history: Array<{role: string, content: string}>) => {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(ANONYMOUS_HISTORY_KEY, JSON.stringify(history));
+      console.log('[LocalStorage] Saved anonymous history:', history.length, 'messages');
+    } catch (e) {
+      console.error('[LocalStorage] Failed to save history:', e);
+    }
+  }
+};
+
+const loadAnonymousHistory = (): Array<{role: string, content: string}> => {
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = localStorage.getItem(ANONYMOUS_HISTORY_KEY);
+      if (stored) {
+        const history = JSON.parse(stored);
+        console.log('[LocalStorage] Loaded anonymous history:', history.length, 'messages');
+        return history;
+      }
+    } catch (e) {
+      console.error('[LocalStorage] Failed to load history:', e);
+    }
+  }
+  return [];
+};
+
+const clearAnonymousHistory = () => {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(ANONYMOUS_HISTORY_KEY);
+      console.log('[LocalStorage] Cleared anonymous history');
+    } catch (e) {
+      console.error('[LocalStorage] Failed to clear history:', e);
+    }
+  }
+};
+
 export default function NewHomePage() {
   const [user, setUser] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -346,6 +387,8 @@ export default function NewHomePage() {
         console.log(data.user.id);
         setUserId(data.user.id);
         setUser(data.user); // <-- Fix: set user state
+        // Clear anonymous history when user authenticates
+        clearAnonymousHistory();
         // Only skip modal and set defaults if no mode is selected yet (initial load)
         if (!selectedMode) {
           setShowModeModal(false);
@@ -358,12 +401,18 @@ export default function NewHomePage() {
         // Do NOT set mode/modal for unauthenticated users
       }
     };
+    
+    // Clear anonymous history on every page load/reload
+    clearAnonymousHistory();
+    
     getSession();
   // Listen for auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
         setUser(session.user);
         setUserId(session.user.id);
+        // Clear anonymous history when user authenticates
+        clearAnonymousHistory();
         // Don't reset UI state on sign in - just update user info
       } else {
         setUser(null);

@@ -71,14 +71,29 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         config_message = await websocket.receive_json()
         user_id = config_message.get("user_id", None)
-        logger.info(f"Received user_id: {user_id}")
+        client_history = config_message.get("conversation_history", [])
+        logger.info(f"Received user_id: {user_id}, client_history: {len(client_history)} messages")
     except Exception as e:
         logger.warning(f"Failed to receive user_id, using default: {e}")
         user_id = "newuser"
+        client_history = []
     
     # Get or create session for this user
     user_id, session_id = get_or_create_session(user_id)
     logger.info(f"Session created/retrieved: user_id={user_id}, session_id={session_id}")
+    
+    # Get conversation history from Redis
+    conversation_history = get_session_data(session_id)
+    
+    # If no Redis history but client sent history (anonymous user from localStorage), use client history
+    if not conversation_history and client_history and user_id == "newuser":
+        conversation_history = client_history
+        logger.info(f"Using client-provided history for anonymous user: {len(conversation_history)} messages")
+        # Save it to Redis immediately
+        from whisperlivekit.redis_management import save_session_data
+        save_session_data(session_id, conversation_history)
+    
+    logger.info(f"Loaded conversation history with {len(conversation_history)} messages")
     
     # Send session info back to client
     try:
@@ -89,10 +104,6 @@ async def websocket_endpoint(websocket: WebSocket):
         })
     except Exception as e:
         logger.warning(f"Failed to send session info to client: {e}")
-    
-    # Get conversation history from Redis
-    conversation_history = get_session_data(session_id)
-    logger.info(f"Loaded conversation history with {len(conversation_history)} messages")
     
     audio_processor = AudioProcessor(
         transcription_engine=transcription_engine,
@@ -143,15 +154,25 @@ async def fetch_data(request: Request):
         body = await request.json()
         user_input = body.get("data")
         user_id = body.get("user_id", None)
+        client_history = body.get("conversation_history", [])
         
         if not user_input:
             return {"error": "No text input provided"}, 400
         
         logger.info(f"Text chat request from user_id={user_id}: {user_input}")
+        logger.info(f"Client provided history: {len(client_history)} messages")
         
         # Get or create session
         user_id, session_id = get_or_create_session(user_id)
         conversation_history = get_session_data(session_id)
+        
+        # If no Redis history but client sent history (anonymous user from localStorage), use client history
+        if not conversation_history and client_history and user_id == "newuser":
+            conversation_history = client_history
+            logger.info(f"Using client-provided history for anonymous user: {len(conversation_history)} messages")
+            # Save it to Redis
+            from whisperlivekit.redis_management import save_session_data
+            save_session_data(session_id, conversation_history)
         
         logger.info(f"Loaded conversation history for session {session_id}: {len(conversation_history)} messages")
         if conversation_history:

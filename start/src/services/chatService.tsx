@@ -59,8 +59,22 @@ export class ChatService {
   }
 
   // Unified method to send message with optional audio generation
-  async sendMessage(message: string, id: string = "newuser", includeAudio: boolean = false): Promise<{ text: string; audioUrl?: string }> {
+  async sendMessage(message: string, id: string = "newuser", includeAudio: boolean = false): Promise<{ text: string; audioUrl?: string; conversationHistory?: Array<{role: string, content: string}> }> {
     try {
+      // Load conversation history from localStorage for anonymous users
+      let conversationHistory: Array<{role: string, content: string}> = [];
+      if (id === "newuser" && typeof window !== 'undefined') {
+        try {
+          const stored = localStorage.getItem('krisna_anonymous_history');
+          if (stored) {
+            conversationHistory = JSON.parse(stored);
+            console.log('[ChatService] Loaded history from localStorage:', conversationHistory.length, 'messages');
+          }
+        } catch (e) {
+          console.error('[ChatService] Failed to load history from localStorage:', e);
+        }
+      }
+
       const response = await fetch(`${this.baseUrl}/fetch-data`, {
         method: "POST",
         headers: {
@@ -70,6 +84,7 @@ export class ChatService {
           data: message,
           user_id: id,
           include_audio: includeAudio, // New parameter to control audio generation
+          conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
         }),
       });
 
@@ -98,7 +113,19 @@ export class ChatService {
         }
       }
 
-      return { text, audioUrl };
+      // Update localStorage with new conversation for anonymous users
+      if (id === "newuser" && typeof window !== 'undefined') {
+        try {
+          conversationHistory.push({ role: "user", content: message });
+          conversationHistory.push({ role: "assistant", content: text });
+          localStorage.setItem('krisna_anonymous_history', JSON.stringify(conversationHistory));
+          console.log('[ChatService] Updated localStorage with new messages');
+        } catch (e) {
+          console.error('[ChatService] Failed to update localStorage:', e);
+        }
+      }
+
+      return { text, audioUrl, conversationHistory };
     } catch (error) {
       console.error("Error in ChatService:", error);
       return { 

@@ -89,6 +89,7 @@ export default function NewHomePage() {
 
   // Voice mode states
   const [isVoiceMode, setIsVoiceMode] = useState(true);
+  const [isVoicePaused, setIsVoicePaused] = useState(false);
   const [voiceResponseText, setVoiceResponseText] = useState("Hi, How may I assist you today?");
   const [showVoiceResponse, setShowVoiceResponse] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -179,10 +180,18 @@ export default function NewHomePage() {
     }; // Cleanup timers on component unmount
   }, [selectedMode]);
 
-  const handleSwitchToTextMode = () => {
+  const handleSwitchToTextMode = async () => {
     // Resume Lottie animation to complete (fade out)
     if (lottieRef.current) {
       lottieRef.current.play();
+    }
+    
+    // Pause voice recording when switching to text mode
+    const whisperService = WhisperLiveService.getInstance();
+    if (whisperService.getRecordingState()) {
+      await whisperService.stopRecording();
+      setIsVoicePaused(true);
+      console.log('[Voice Mode] Paused voice recording for text mode');
     }
     
     // Switch to text mode and start chat
@@ -450,12 +459,12 @@ export default function NewHomePage() {
     }
   };
 
-  // Dock apps configuration
+  // Dock apps configuration - dynamically show pause/mic icon based on voice state
   const dockApps = [
     {
       id: 'pause',
-      name: 'Pause',
-      icon: '/pause.png'
+      name: isVoicePaused ? 'Resume' : 'Pause',
+      icon: isVoicePaused ? '/microphone.png' : '/pause.png'
     },
     {
       id: 'chat',
@@ -474,12 +483,12 @@ export default function NewHomePage() {
     },
   ];
 
-  // Right dock apps (when split)
+  // Right dock apps (when split) - also show dynamic pause/mic
   const rightDockApps = [
     {
       id: 'pause',
-      name: 'Pause',
-      icon: '/pause.png'
+      name: isVoicePaused ? 'Resume' : 'Pause',
+      icon: isVoicePaused ? '/microphone.png' : '/pause.png'
     },
     {
       id: 'spark',
@@ -530,16 +539,62 @@ export default function NewHomePage() {
     switch(appId) {
       case 'chat':
         // Open chat interface and split dock
+        // Pause voice mode when opening text chat
+        if (isVoiceMode && !isVoicePaused) {
+          const whisperService = WhisperLiveService.getInstance();
+          if (whisperService.getRecordingState()) {
+            whisperService.stopRecording();
+            setIsVoicePaused(true);
+            console.log('[Voice Mode] Paused voice for text chat');
+          }
+        }
         setIsChatInterfaceOpen(true);
         setTimeout(() => {
           setIsDockSplit(true);
         }, 150);
         break;
       case 'pause':
-        // Close chat interface and merge dock back
-        setIsChatInterfaceOpen(false);
-        setIsDockSplit(false);
-        setChatInputValue('');
+        // If chat is open, close it and resume voice mode
+        if (isChatInterfaceOpen) {
+          setIsChatInterfaceOpen(false);
+          setIsDockSplit(false);
+          setChatInputValue('');
+          // Resume voice mode if it was paused for text chat
+          if (isVoicePaused && selectedMode === 'voice') {
+            (async () => {
+              const whisperService = WhisperLiveService.getInstance();
+              whisperService.setUserId(userId);
+              const started = await whisperService.startRecording();
+              if (started) {
+                setIsVoicePaused(false);
+                console.log('[Voice Mode] Resumed voice recording');
+              }
+            })();
+          }
+        } else {
+          // Toggle voice pause/resume when not in chat
+          if (selectedMode === 'voice') {
+            (async () => {
+              const whisperService = WhisperLiveService.getInstance();
+              if (isVoicePaused) {
+                // Resume voice
+                whisperService.setUserId(userId);
+                const started = await whisperService.startRecording();
+                if (started) {
+                  setIsVoicePaused(false);
+                  console.log('[Voice Mode] Resumed voice recording');
+                }
+              } else {
+                // Pause voice
+                if (whisperService.getRecordingState()) {
+                  await whisperService.stopRecording();
+                  setIsVoicePaused(true);
+                  console.log('[Voice Mode] Paused voice recording');
+                }
+              }
+            })();
+          }
+        }
         break;
       case 'spark':
         console.log('Spark clicked - to be implemented');

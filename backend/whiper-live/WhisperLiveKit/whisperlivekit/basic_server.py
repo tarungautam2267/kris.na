@@ -70,7 +70,7 @@ async def websocket_endpoint(websocket: WebSocket):
     # Receive initial config message with user_id
     try:
         config_message = await websocket.receive_json()
-        user_id = config_message.get("user_id", "newuser")
+        user_id = config_message.get("user_id", None)
         logger.info(f"Received user_id: {user_id}")
     except Exception as e:
         logger.warning(f"Failed to receive user_id, using default: {e}")
@@ -142,7 +142,7 @@ async def fetch_data(request: Request):
     try:
         body = await request.json()
         user_input = body.get("data")
-        user_id = body.get("user_id", "newuser")
+        user_id = body.get("user_id", None)
         
         if not user_input:
             return {"error": "No text input provided"}, 400
@@ -152,6 +152,10 @@ async def fetch_data(request: Request):
         # Get or create session
         user_id, session_id = get_or_create_session(user_id)
         conversation_history = get_session_data(session_id)
+        
+        logger.info(f"Loaded conversation history for session {session_id}: {len(conversation_history)} messages")
+        if conversation_history:
+            logger.debug(f"History content: {conversation_history[-2:] if len(conversation_history) > 2 else conversation_history}")
         
         # Initialize LLM client
         llm_provider = getattr(args, 'llm_provider', 'ollama')
@@ -165,17 +169,35 @@ async def fetch_data(request: Request):
             max_tokens=getattr(args, 'llm_max_tokens', 500)
         )
         
-        # Load conversation history
+        # Load conversation history into LLM client
         if conversation_history:
             llm_client.conversation_history = conversation_history.copy()
+            logger.info(f"Loaded {len(conversation_history)} previous messages into LLM context")
         
-        # Get LLM response
-        llm_response = await llm_client.chat(user_input)
+        # Get LLM response WITHOUT letting it append to internal history
+        # (we'll manage history ourselves to avoid duplication)
+        llm_client.conversation_history.append({
+            "role": "user",
+            "content": user_input
+        })
         
-        # Save to Redis
+        # Call the LLM API directly to avoid double-appending
+        if llm_client.provider == "ollama":
+            llm_response = await llm_client._ollama_chat()
+        elif llm_client.provider == "openai":
+            llm_response = await llm_client._openai_chat()
+        elif llm_client.provider == "anthropic":
+            llm_response = await llm_client._anthropic_chat()
+        else:
+            raise ValueError(f"Unsupported provider: {llm_client.provider}")
+        
+        logger.info(f"LLM response generated: {llm_response[:100]}...")
+        
+        # Save to Redis (only append the new messages once)
         try:
             append_session_item(session_id, {"role": "user", "content": user_input})
             append_session_item(session_id, {"role": "assistant", "content": llm_response})
+            logger.info(f"Saved new messages to Redis session {session_id}")
         except Exception as e:
             logger.warning(f"Failed to save to Redis: {e}")
         

@@ -5,10 +5,10 @@ import { Shield, Users } from 'lucide-react'
 
 export default function FeaturesSection() {
     return (
-        <section className="bg-black pt-8 pb-20 md:pt-12 md:pb-40 text-white">
-            <div className="mx-auto max-w-7xl px-7">
+        <section className="bg-black py-16 md:py-28 text-white">
+            <div className="mx-auto max-w-[1690px] px-6 md:px-10 lg:px-20">
                 <div className="relative">
-                    <div className="relative z-10 grid grid-cols-6 gap-5">
+                    <div className="relative z-10 grid grid-cols-6 gap-6">
                         <Card className="relative col-span-full flex overflow-hidden lg:col-span-2 !bg-black !border-zinc-800">
                             <CardContent className="relative m-auto size-fit pt-6">
                                 <div className="relative flex h-24 w-56 items-center">

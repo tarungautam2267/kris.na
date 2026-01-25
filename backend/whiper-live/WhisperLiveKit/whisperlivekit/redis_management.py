@@ -7,8 +7,13 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, List, Optional
-
+import logging
 from supabase import create_client  # pip install supabase
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.getLogger().setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
 
 r = redis.Redis(host="localhost", port=6379, decode_responses=True)
 
@@ -47,6 +52,7 @@ def _fetch_latest_expired_for_user(user_id: str) -> Optional[dict]:
         )
         rows = getattr(resp, "data", None) or (resp.get("data") if isinstance(resp, dict) else None)
         if rows:
+            print("fetched row")
             return rows[0]
     except Exception as e:
         print("Supabase fetch error:", e)
@@ -61,15 +67,20 @@ def get_or_create_session(user_id: Optional[str] = None):
     session_id = None
 
     # 1) If a user_id was provided, check Redis for an active session
+    print("user idwww:",user_id)
     if user_id:
+        print("fhfhffh",user_id)
         session_id = r.get(user_id)
+        print("session id:", session_id)
+        logger.info(f"Existing session lookup for user_id={user_id}: session_id={session_id}")
         if session_id:
             _schedule_expiration(session_id, SESSION_TTL)
             return user_id, session_id
 
     # 2) No active Redis session. If user_id provided, try Supabase for latest expired session
+    # Skip Supabase lookup for anonymous users
     initial_data: Optional[List[Any]] = None
-    if user_id:
+    if user_id and user_id != "newuser":
         row = _fetch_latest_expired_for_user(user_id)
         if row:
             # row['data'] may already be a list/dict or a JSON string
@@ -85,8 +96,16 @@ def get_or_create_session(user_id: Optional[str] = None):
 
     # 3) Create new session id and user id if needed
     session_id = secrets.token_urlsafe(32)
-    if not user_id or user_id != "newuser":
+    print("sessiossssn id:", session_id)
+    if not user_id:
+        # Only generate random user_id if completely missing
+        print("No user_id provided, generating random one")
         user_id = f"{uuid.uuid4()}-{secrets.token_hex(16)}"
+        print(user_id)
+    else:
+        # Use the provided user_id (even if it's "newuser")
+        # This allows session persistence for anonymous users
+        print(f"Using provided user_id: {user_id}")
 
     # 4) Store mappings and initial data (if any)
     r.set(user_id, session_id)
@@ -141,9 +160,16 @@ def append_session_item(session_id: str, item: Any) -> bool:
 def _export_to_supabase(user_id: Optional[str], session_id: str, data: List[Any]) -> None:
     """
     Insert an expired session row into expired_sessions. If column 'data' is JSONB, pass Python list.
+    Skip saving anonymous users (newuser).
     """
     if not supabase:
         return
+    
+    # Don't save anonymous user sessions to Supabase
+    if not user_id or user_id == "newuser":
+        print(f"Skipping Supabase export for anonymous user: {user_id}")
+        return
+    
     try:
         # normalize data for insertion
         payload_data = data
@@ -161,6 +187,7 @@ def _export_to_supabase(user_id: Optional[str], session_id: str, data: List[Any]
             "expired_at": datetime.now(timezone.utc).isoformat(),
         }
         supabase.table("sessions").insert(payload).execute()
+        print(f"Exported session {session_id} for user {user_id} to Supabase")
     except Exception as e:
         print("Supabase export error:", e)
         pass
